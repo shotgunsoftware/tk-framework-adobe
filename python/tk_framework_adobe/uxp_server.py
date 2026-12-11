@@ -396,7 +396,11 @@ class UXPServerWorker(QtCore.QObject):
         reason = socket.closeReason()
         self._client = None
         socket.deleteLater()
-        self._logger.debug("UXP plugin disconnected (%s %s).", code, reason)
+        self._logger.debug(
+            "UXP plugin disconnected (close code %s%s).",
+            code,
+            ": %s" % reason if reason else "",
+        )
         self._close_handler()
         self.connection_closed.emit(code, reason)
 

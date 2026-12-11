@@ -561,12 +561,12 @@ class UXPBridge(object):
     ##########################################################################################
     # internal, main thread
 
+    # The server thread logs connections and disconnections.
+
     def _on_handshake_completed(self, info):
-        self.logger.debug("UXP plugin connected: %s" % self._host_info)
         self._emitter.connected.emit()
 
     def _on_connection_closed(self, code, reason):
-        self.logger.debug("UXP plugin disconnected (%s %s)." % (code, reason))
         self._emitter.disconnected.emit()
 
     def _on_notification(self, method, params):
