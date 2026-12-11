@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body {
+        margin: 0;
+        padding: 8px;
+        color: var(--uxp-host-text-color, #ddd);
+        background-color: var(--uxp-host-background-color, #323232);
+        font-size: var(--uxp-host-font-size, 12px);
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        box-sizing: border-box;
+      }
+      h1 {
+        font-size: 1.2em;
+        margin: 0 0 8px 0;
+      }
+      #status {
+        margin: 0 0 8px 0;
+      }
+      #status[data-state="connected"] {
+        color: #6c6;
+      }
+      #status[data-state="failed"],
+      #status[data-state="closed"] {
+        color: #e88;
+      }
+      #connect {
+        align-self: flex-start;
+        margin-bottom: 8px;
+      }
+      #log {
+        flex: 1;
+        overflow-y: auto;
+        font-family: monospace;
+        user-select: text;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .log-debug {
+        opacity: 0.6;
+      }
+      .log-warn {
+        color: #eb6;
+      }
+      .log-error {
+        color: #e88;
+      }
+      #log-file {
+        margin-top: 8px;
+        opacity: 0.6;
+        user-select: text;
+        word-break: break-all;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Flow Production Tracking</h1>
+    <div id="status" data-state="connecting">Connecting to Flow Production Tracking…</div>
+    <button id="connect" hidden>Connect</button>
+    <div id="log"></div>
+    <div id="log-file"></div>
+    <script src="main.js"></script>
+  </body>
+</html>

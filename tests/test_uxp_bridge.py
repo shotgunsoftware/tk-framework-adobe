@@ -1,0 +1,477 @@
+# Copyright (c) 2026 Autodesk.
+#
+# CONFIDENTIAL AND PROPRIETARY
+#
+# This work is provided "AS IS" and subject to the Flow Production Tracking Toolkit
+# Source Code License included in this distribution package. See LICENSE.
+# By accessing, using, copying or modifying this work you indicate your
+# agreement to the Flow Production Tracking Toolkit Source Code License. All
+# rights not expressly granted therein are reserved by Autodesk.
+
+"""
+Tests for the UXP bridge's transport: handshake, token check, notifications,
+requests, timeouts and keepalive. A small WebSocket client stands in for the
+plugin.
+"""
+
+import base64
+import json
+import os
+import socket
+import struct
+import sys
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
+
+from tk_framework_adobe import uxp_bridge  # noqa: E402
+from tk_framework_adobe import uxp_protocol as protocol  # noqa: E402
+from tk_framework_adobe.uxp_server import QtCore  # noqa: E402
+
+TOKEN = "0123456789abcdef0123456789abcdef"
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait_for(predicate, timeout=5.0):
+    """
+    Runs the main thread's event loop until predicate() is true.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        QtCore.QCoreApplication.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+class Client(object):
+    """
+    A minimal WebSocket client, standing in for the plugin.
+    """
+
+    def __init__(self, port, answer_pings=True):
+        self.answer_pings = answer_pings
+        self.pings = 0
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall(
+            (
+                "GET / HTTP/1.1\r\n"
+                "Host: localhost:%s\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: %s\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n" % (port, key)
+            ).encode()
+        )
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("Closed during the HTTP upgrade.")
+            data += chunk
+        headers, self.buffer = data.split(b"\r\n\r\n", 1)
+        if b" 101 " not in headers.split(b"\r\n")[0]:
+            raise ConnectionError(headers.decode())
+
+    def _read(self, size):
+        while len(self.buffer) < size:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("Connection closed.")
+            self.buffer += chunk
+        data, self.buffer = self.buffer[:size], self.buffer[size:]
+        return data
+
+    def _send_frame(self, opcode, payload):
+        mask = os.urandom(4)
+        header = bytes([0x80 | opcode])
+        if len(payload) < 126:
+            header += bytes([0x80 | len(payload)])
+        elif len(payload) < 65536:
+            header += bytes([0x80 | 126]) + struct.pack("!H", len(payload))
+        else:
+            header += bytes([0x80 | 127]) + struct.pack("!Q", len(payload))
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(header + mask + masked)
+
+    def send(self, message):
+        self._send_frame(0x1, json.dumps(message).encode())
+
+    def recv(self, timeout=5.0):
+        """
+        :returns: A decoded JSON message, or ``("close", code, reason)``.
+        """
+        self.sock.settimeout(timeout)
+        while True:
+            first, second = self._read(2)
+            opcode = first & 0x0F
+            length = second & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._read(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read(8))[0]
+            payload = self._read(length)
+            if opcode == 0x1:
+                return json.loads(payload.decode())
+            if opcode == 0x8:
+                code = struct.unpack("!H", payload[:2])[0] if payload else None
+                return ("close", code, payload[2:].decode())
+            if opcode == 0x9:
+                self.pings += 1
+                if self.answer_pings:
+                    self._send_frame(0xA, payload)
+
+    def handshake(self, token=TOKEN, versions=(1,)):
+        self.send(
+            protocol.make_request(
+                1,
+                "handshake",
+                {
+                    "token": token,
+                    "protocol_versions": list(versions),
+                    "host": {"app": "PHSP", "version": "27.1.0"},
+                    "plugin": {"id": "test", "version": "0.1.0"},
+                },
+            )
+        )
+        return self.recv()
+
+    def close(self):
+        try:
+            self._send_frame(0x8, struct.pack("!H", 1000))
+        except OSError:
+            pass
+        self.sock.close()
+
+
+class BridgeTestCase(unittest.TestCase):
+    """
+    Creates a bridge on a free port for each test.
+    """
+
+    ENV = {}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtCore.QCoreApplication.instance() or QtCore.QCoreApplication([])
+
+    def setUp(self):
+        self._saved_env = {}
+        for name, value in self.ENV.items():
+            self._saved_env[name] = os.environ.get(name)
+            os.environ[name] = value
+        self.port = free_port()
+        self.bridge = uxp_bridge.UXPBridge(
+            port=self.port,
+            token=TOKEN,
+            engine_name="tk-test",
+            engine_version="v1.0.0",
+            framework_version="v1.3.0",
+        )
+        self.events = []
+        self.bridge.connected.connect(lambda: self.events.append("connected"))
+        self.bridge.disconnected.connect(lambda: self.events.append("disconnected"))
+        self.clients = []
+
+    def tearDown(self):
+        for client in self.clients:
+            client.close()
+        self.bridge.disconnect()
+        for name, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def connect(self, **kwargs):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                client = Client(self.port, **kwargs)
+                break
+            except (ConnectionError, OSError):
+                # The server thread may not be listening yet.
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+        self.clients.append(client)
+        return client
+
+    def connected_client(self, **kwargs):
+        client = self.connect(**kwargs)
+        reply = client.handshake()
+        self.assertIn("result", reply, reply)
+        self.assertTrue(wait_for(lambda: "connected" in self.events))
+        return client
+
+
+class TestUXPBridge(BridgeTestCase):
+    def test_handshake(self):
+        client = self.connect()
+        reply = client.handshake()
+        self.assertEqual(
+            reply["result"],
+            {
+                "protocol_version": 1,
+                "engine": {"name": "tk-test", "version": "v1.0.0"},
+                "framework": {"version": "v1.3.0"},
+            },
+        )
+        self.assertTrue(self.bridge.is_connected)
+        self.assertTrue(wait_for(lambda: self.events == ["connected"]))
+        self.assertEqual(
+            self.bridge.host_info,
+            {
+                "app": "PHSP",
+                "version": "27.1.0",
+                "plugin_version": "0.1.0",
+                "protocol_version": 1,
+            },
+        )
+        self.bridge.ping()
+
+    def test_wrong_token_is_rejected(self):
+        client = self.connect()
+        reply = client.handshake(token="wrong")
+        self.assertEqual(reply["error"]["data"]["name"], "invalid_token")
+        self.assertEqual(client.recv()[:2], ("close", protocol.CloseCode.INVALID_TOKEN))
+        self.assertFalse(self.bridge.is_connected)
+        self.assertFalse(wait_for(lambda: self.events, timeout=0.3))
+        with self.assertRaises(uxp_bridge.UXPConnectionError):
+            self.bridge.ping()
+
+    def test_unsupported_protocol_is_rejected(self):
+        client = self.connect()
+        reply = client.handshake(versions=(99,))
+        self.assertEqual(reply["error"]["data"]["name"], "unsupported_protocol")
+        self.assertEqual(
+            client.recv()[:2], ("close", protocol.CloseCode.UNSUPPORTED_PROTOCOL)
+        )
+        self.assertFalse(self.bridge.is_connected)
+
+    def test_first_message_must_be_handshake(self):
+        client = self.connect()
+        client.send(protocol.make_notification("log", {"message": "hi"}))
+        reply = client.recv()
+        self.assertEqual(reply["error"]["data"]["name"], "handshake_required")
+        self.assertEqual(
+            client.recv()[:2], ("close", protocol.CloseCode.HANDSHAKE_REQUIRED)
+        )
+
+    def test_notifications_before_connect_are_buffered(self):
+        self.bridge.log_message("info", "before connect")
+        self.bridge.send_log_file_path("/tmp/tk-photoshopcc.log")
+        client = self.connected_client()
+        first = client.recv()
+        second = client.recv()
+        self.assertEqual(first["method"], "log_message")
+        self.assertEqual(
+            first["params"], {"level": "info", "message": "before connect"}
+        )
+        self.assertNotIn("id", first)
+        self.assertEqual(second["method"], "set_log_file_path")
+        self.assertEqual(second["params"], {"path": "/tmp/tk-photoshopcc.log"})
+
+    def test_notification_after_connect(self):
+        client = self.connected_client()
+        self.bridge.log_message("warn", "after connect")
+        self.assertEqual(client.recv()["params"]["message"], "after connect")
+
+    def test_plugin_log_notification(self):
+        received = []
+        self.bridge.logging_received.connect(lambda *args: received.append(args))
+        client = self.connected_client()
+        client.send(
+            protocol.make_notification("log", {"level": "error", "message": "x"})
+        )
+        self.assertTrue(wait_for(lambda: received == [("error", "x")]))
+
+    def test_call(self):
+        client = self.connected_client()
+
+        def plugin():
+            request = client.recv()
+            client.send(
+                protocol.make_result(request["id"], {"echo": request["params"]})
+            )
+
+        thread = threading.Thread(target=plugin)
+        thread.start()
+        result = self.bridge.call("echo", {"a": 1})
+        thread.join()
+        self.assertEqual(result, {"echo": {"a": 1}})
+
+    def test_call_error(self):
+        client = self.connected_client()
+
+        def plugin():
+            request = client.recv()
+            client.send(
+                protocol.make_error(
+                    request["id"],
+                    protocol.ErrorCode.PHOTOSHOP_BUSY,
+                    "Photoshop is busy.",
+                )
+            )
+
+        thread = threading.Thread(target=plugin)
+        thread.start()
+        with self.assertRaises(uxp_bridge.UXPRequestError) as context:
+            self.bridge.call("save")
+        thread.join()
+        self.assertEqual(str(context.exception), "Photoshop is busy.")
+        self.assertEqual(context.exception.name, "photoshop_busy")
+
+    def test_call_timeout(self):
+        self.connected_client()
+        start = time.monotonic()
+        with self.assertRaises(uxp_bridge.UXPTimeoutError):
+            self.bridge.call("slow", timeout=0.3)
+        self.assertLess(time.monotonic() - start, 2.0)
+
+    def test_call_when_not_connected(self):
+        with self.assertRaises(uxp_bridge.UXPConnectionError):
+            self.bridge.call("anything")
+
+    def test_close_fails_pending_calls(self):
+        client = self.connected_client()
+
+        def plugin():
+            client.recv()
+            client.close()
+
+        thread = threading.Thread(target=plugin)
+        thread.start()
+        start = time.monotonic()
+        with self.assertRaises(uxp_bridge.UXPConnectionError):
+            self.bridge.call("never_answered", timeout=10)
+        thread.join()
+        self.assertLess(time.monotonic() - start, 5.0)
+
+    def test_disconnect_signal(self):
+        client = self.connected_client()
+        client.close()
+        self.assertTrue(wait_for(lambda: self.events == ["connected", "disconnected"]))
+        self.assertFalse(self.bridge.is_connected)
+
+    def test_unknown_request_from_plugin(self):
+        client = self.connected_client()
+        client.send(protocol.make_request(5, "not_a_method"))
+        reply = client.recv()
+        self.assertEqual(reply["id"], 5)
+        self.assertEqual(reply["error"]["data"]["name"], "method_not_found")
+
+    def test_new_connection_replaces_old(self):
+        first = self.connected_client()
+        second = self.connect()
+        self.assertIn("result", second.handshake())
+        self.assertEqual(first.recv()[:2], ("close", protocol.CloseCode.REPLACED))
+        self.assertTrue(self.bridge.is_connected)
+        self.assertFalse(wait_for(lambda: "disconnected" in self.events, timeout=0.3))
+        self.bridge.log_message("info", "to the new one")
+        self.assertEqual(second.recv()["params"]["message"], "to the new one")
+
+    def test_get_or_create(self):
+        self.bridge.disconnect()
+        first = uxp_bridge.UXPBridge.get_or_create(
+            "test", port=free_port(), token=TOKEN
+        )
+        try:
+            self.assertIs(
+                uxp_bridge.UXPBridge.get_or_create("test", port=1, token=TOKEN), first
+            )
+        finally:
+            first.disconnect()
+        self.assertNotIn("test", uxp_bridge.UXPBridge._REGISTRY)
+
+
+class TestKeepalive(BridgeTestCase):
+    ENV = {
+        uxp_bridge.ENV_PING_INTERVAL: "0.1",
+        uxp_bridge.ENV_PING_TIMEOUT: "0.5",
+    }
+
+    def test_pings_keep_the_connection(self):
+        client = self.connected_client()
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            # recv() answers pings while it waits.
+            try:
+                client.recv(timeout=0.1)
+            except socket.timeout:
+                pass
+        self.assertGreater(client.pings, 3)
+        self.assertTrue(self.bridge.is_connected)
+
+    def test_no_pong_drops_the_plugin(self):
+        self.connected_client(answer_pings=False)
+        self.assertTrue(
+            wait_for(lambda: self.events == ["connected", "disconnected"], timeout=3)
+        )
+        self.assertFalse(self.bridge.is_connected)
+
+
+class TestNoProxy(BridgeTestCase):
+    def test_proxy_attributes_raise_a_clear_error(self):
+        with self.assertRaises(AttributeError) as context:
+            self.bridge.app
+        self.assertIn("isn't available with the UXP plugin", str(context.exception))
+        self.assertFalse(hasattr(self.bridge, "_private"))
+
+
+class TestLauncherHelpers(unittest.TestCase):
+    def test_env_names_match(self):
+        from tk_framework_adobe_utils import uxp_startup
+
+        self.assertEqual(uxp_startup.ENV_PORT, uxp_bridge.ENV_PORT)
+        self.assertEqual(uxp_startup.ENV_TOKEN, uxp_bridge.ENV_TOKEN)
+
+    def test_connection_environment(self):
+        from tk_framework_adobe_utils import uxp_startup
+
+        env = uxp_startup.connection_environment()
+        port = int(env[uxp_bridge.ENV_PORT])
+        self.assertTrue(0 < port < 65536)
+        self.assertRegex(env[uxp_bridge.ENV_TOKEN], "^[0-9a-f]{32}$")
+        self.assertNotEqual(
+            uxp_startup.connection_environment()[uxp_bridge.ENV_TOKEN],
+            env[uxp_bridge.ENV_TOKEN],
+        )
+        self.assertTrue(os.path.isfile(uxp_startup.BOOTSTRAP_SCRIPT))
+
+
+class TestSettings(unittest.TestCase):
+    NAME = "TK_FRAMEWORK_ADOBE_TEST_SECONDS"
+
+    def tearDown(self):
+        os.environ.pop(self.NAME, None)
+
+    def test_float_from_env(self):
+        cases = {
+            None: 10.0,
+            "": 10.0,
+            "2.5": 2.5,
+            "30": 30.0,
+            "0": 10.0,
+            "-1": 10.0,
+            "ten": 10.0,
+        }
+        for raw, expected in cases.items():
+            if raw is None:
+                os.environ.pop(self.NAME, None)
+            else:
+                os.environ[self.NAME] = raw
+            self.assertEqual(uxp_bridge.float_from_env(self.NAME, 10), expected, raw)
+
+
+if __name__ == "__main__":
+    unittest.main()

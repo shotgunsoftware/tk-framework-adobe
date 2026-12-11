@@ -10,6 +10,14 @@
 
 A framework for Adobe engines
 
+It contains two ways for an engine to talk to its Adobe application:
+
+- The CEP extension in `cep/`, used by all Adobe engines today.
+- The UXP plugin in `uxp/`, for Photoshop, in development. With
+  `SHOTGUN_ADOBE_PHOTOSHOP_UXP=1`, tk-photoshopcc uses it instead of the CEP
+  extension. See [uxp/README.md](uxp/README.md) and
+  [uxp/PROTOCOL.md](uxp/PROTOCOL.md).
+
 
 ## Development
 

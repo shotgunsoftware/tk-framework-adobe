@@ -40,4 +40,35 @@ variables:
 jobs:
 - template: build-pipeline.yml@templates
   parameters:
-    has_unit_tests: false
+    has_unit_tests: true
+
+# Lints the UXP plugin and builds its .ccx, published as the uxp-plugin artifact.
+- job: uxp_plugin
+  displayName: UXP plugin
+  pool:
+    vmImage: ubuntu-latest
+  steps:
+  - task: NodeTool@0
+    displayName: Use Node.js 22
+    inputs:
+      versionSpec: "22.x"
+
+  - task: UsePythonVersion@0
+    displayName: Use Python 3.11
+    inputs:
+      versionSpec: "3.11"
+
+  - bash: npm ci --no-audit --no-fund
+    displayName: Install lint tools
+    workingDirectory: uxp
+
+  - bash: npm run lint
+    displayName: Lint the plugin
+    workingDirectory: uxp
+
+  - bash: python dev/build_uxp_plugin.py --output-dir "$(Build.ArtifactStagingDirectory)/uxp"
+    displayName: Build the .ccx
+
+  - publish: $(Build.ArtifactStagingDirectory)/uxp
+    artifact: uxp-plugin
+    displayName: Publish the .ccx

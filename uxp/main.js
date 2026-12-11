@@ -1,0 +1,179 @@
+// Copyright (c) 2026 Autodesk.
+//
+// CONFIDENTIAL AND PROPRIETARY
+//
+// This work is provided "AS IS" and subject to the Flow Production Tracking Toolkit
+// Source Code License included in this distribution package. See LICENSE.
+// By accessing, using, copying or modifying this work you indicate your
+// agreement to the Flow Production Tracking Toolkit Source Code License. All
+// rights not expressly granted therein are reserved by Autodesk.
+
+// The Flow Production Tracking panel: connects to the engine the launcher
+// started, shows the connection status and the engine's log messages.
+//
+// The plugin loads when its panel first opens. A panel left open when Photoshop
+// quit reopens, and connects, at the next start-up.
+
+"use strict";
+
+const uxp = require("uxp");
+const protocol = require("./protocol.js");
+const { getEnvironment } = require("./extendscript.js");
+const { EngineConnection } = require("./connection.js");
+
+const MAX_LOG_LINES = 500;
+
+// Host application codes, as CEP named them.
+const HOST_APP_CODES = { photoshop: "PHSP" };
+
+const statusElement = document.getElementById("status");
+const connectButton = document.getElementById("connect");
+const logElement = document.getElementById("log");
+const logFileElement = document.getElementById("log-file");
+
+let connection = null;
+let connecting = false;
+let connected = false;
+
+function setStatus(state, text) {
+  statusElement.textContent = text;
+  statusElement.setAttribute("data-state", state);
+  connectButton.hidden = state === "connecting" || state === "connected";
+}
+
+function addLogLine(level, message) {
+  const line = document.createElement("div");
+  line.className = `log-line log-${level}`;
+  line.textContent = message;
+  logElement.appendChild(line);
+  while (logElement.childNodes.length > MAX_LOG_LINES) {
+    logElement.removeChild(logElement.firstChild);
+  }
+  logElement.scrollTop = logElement.scrollHeight;
+}
+
+// Logs to the UXP developer console, and to the engine's log when connected.
+function log(level, message) {
+  const method = { debug: "log", info: "log", warn: "warn", error: "error" }[level] || "log";
+  console[method](`[Flow Production Tracking] ${message}`);
+  if (connection && connected) {
+    connection.notify("log", { level, message });
+  }
+}
+
+function hostInfo() {
+  const name = String(uxp.host.name || "");
+  return {
+    app: HOST_APP_CODES[name.toLowerCase()] || name,
+    name,
+    version: String(uxp.host.version || ""),
+  };
+}
+
+function pluginVersion() {
+  return (uxp.versions && uxp.versions.plugin) || "unknown";
+}
+
+function closeMessage(code, reason) {
+  switch (code) {
+    case protocol.CloseCode.INVALID_TOKEN:
+      return "Flow Production Tracking rejected this panel's connection. Quit Photoshop and launch it again from Flow Production Tracking.";
+    case protocol.CloseCode.UNSUPPORTED_PROTOCOL:
+      return "This panel doesn't match the Flow Production Tracking version in use. Update the panel, then restart Photoshop.";
+    case protocol.CloseCode.REPLACED:
+      return "Another Flow Production Tracking panel connected instead of this one.";
+    default:
+      return `Disconnected from Flow Production Tracking${reason ? `: ${reason}` : "."}`;
+  }
+}
+
+function onNotification(method, params) {
+  params = params || {};
+  switch (method) {
+    case "log_message":
+      addLogLine(params.level || "info", String(params.message));
+      break;
+    case "set_log_file_path":
+      logFileElement.textContent = params.path ? `Log file: ${params.path}` : "";
+      break;
+    default:
+      // Context, commands and the rest are shown by later versions of the panel.
+      console.log(`[Flow Production Tracking] Not handled yet: ${method}`);
+  }
+}
+
+function onClose(code, reason) {
+  if (!connected) {
+    // A failed connection attempt: connect() reports it.
+    return;
+  }
+  connected = false;
+  setStatus("closed", closeMessage(code, reason));
+}
+
+function onBusy(busy) {
+  if (connected) {
+    setStatus("connected", busy ? "Connected. Flow Production Tracking is busy…" : "Connected");
+  }
+}
+
+async function connect() {
+  if (connecting || connected) {
+    return;
+  }
+  connecting = true;
+  setStatus("connecting", "Connecting to Flow Production Tracking…");
+  try {
+    const environment = await getEnvironment([protocol.ENV_PORT, protocol.ENV_TOKEN]);
+    const port = environment[protocol.ENV_PORT];
+    const token = environment[protocol.ENV_TOKEN];
+    if (!port || !token) {
+      setStatus(
+        "not-launched",
+        "Photoshop wasn't started from Flow Production Tracking. To connect, quit Photoshop and launch it from Flow Production Tracking."
+      );
+      return;
+    }
+
+    connection = new EngineConnection({ log, onBusy, onClose, onNotification });
+    const reply = await connection.connect(port, token, {
+      host: hostInfo(),
+      plugin: { version: pluginVersion() },
+    });
+    connected = true;
+    setStatus("connected", "Connected");
+    const engine = reply.engine || {};
+    log(
+      "debug",
+      `Connected to ${engine.name} ${engine.version} with protocol version ${reply.protocol_version}.`
+    );
+  } catch (error) {
+    const rejectedWith = {
+      invalid_token: protocol.CloseCode.INVALID_TOKEN,
+      unsupported_protocol: protocol.CloseCode.UNSUPPORTED_PROTOCOL,
+    }[error.errorName];
+    setStatus(
+      "failed",
+      rejectedWith
+        ? closeMessage(rejectedWith)
+        : `Couldn't connect to Flow Production Tracking: ${error.message}`
+    );
+    console.error("[Flow Production Tracking]", error);
+  } finally {
+    connecting = false;
+  }
+}
+
+connectButton.addEventListener("click", () => connect());
+
+uxp.entrypoints.setup({
+  panels: {
+    mainPanel: {
+      show() {
+        connect();
+      },
+    },
+  },
+});
+
+connect();

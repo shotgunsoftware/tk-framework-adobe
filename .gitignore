@@ -9,3 +9,7 @@ Thumbs.db
 *.rnd
 *.swp
 pkgs/*
+
+# UXP plugin
+uxp/node_modules/
+uxp/dist/

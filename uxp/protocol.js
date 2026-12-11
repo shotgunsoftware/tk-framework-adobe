@@ -1,0 +1,101 @@
+// Copyright (c) 2026 Autodesk.
+//
+// CONFIDENTIAL AND PROPRIETARY
+//
+// This work is provided "AS IS" and subject to the Flow Production Tracking Toolkit
+// Source Code License included in this distribution package. See LICENSE.
+// By accessing, using, copying or modifying this work you indicate your
+// agreement to the Flow Production Tracking Toolkit Source Code License. All
+// rights not expressly granted therein are reserved by Autodesk.
+
+// Constants shared with the Python bridge (tk_framework_adobe/uxp_protocol.py).
+// The protocol is described in PROTOCOL.md; keep the three in sync.
+
+"use strict";
+
+// Protocol versions this plugin supports, newest first. The plugin supports the
+// current and the previous version, because it's installed once per user while
+// frameworks are per configuration.
+const PROTOCOL_VERSIONS = [1];
+
+const HANDSHAKE_METHOD = "handshake";
+
+// Environment variables set by the launcher, read with ExtendScript $.getenv.
+const ENV_PORT = "SHOTGUN_ADOBE_UXP_PORT";
+const ENV_TOKEN = "SHOTGUN_ADOBE_UXP_TOKEN";
+
+const ErrorCode = Object.freeze({
+  PARSE_ERROR: -32700,
+  INVALID_REQUEST: -32600,
+  METHOD_NOT_FOUND: -32601,
+  INVALID_PARAMS: -32602,
+  INTERNAL_ERROR: -32603,
+  INVALID_TOKEN: 1001,
+  UNSUPPORTED_PROTOCOL: 1002,
+  HANDSHAKE_REQUIRED: 1003,
+  PHOTOSHOP_BUSY: 1100,
+  CANCELLED: 1101,
+});
+
+const ERROR_NAMES = Object.freeze({
+  [ErrorCode.PARSE_ERROR]: "parse_error",
+  [ErrorCode.INVALID_REQUEST]: "invalid_request",
+  [ErrorCode.METHOD_NOT_FOUND]: "method_not_found",
+  [ErrorCode.INVALID_PARAMS]: "invalid_params",
+  [ErrorCode.INTERNAL_ERROR]: "internal_error",
+  [ErrorCode.INVALID_TOKEN]: "invalid_token",
+  [ErrorCode.UNSUPPORTED_PROTOCOL]: "unsupported_protocol",
+  [ErrorCode.HANDSHAKE_REQUIRED]: "handshake_required",
+  [ErrorCode.PHOTOSHOP_BUSY]: "photoshop_busy",
+  [ErrorCode.CANCELLED]: "cancelled",
+});
+
+// WebSocket close codes the engine uses.
+const CloseCode = Object.freeze({
+  INVALID_TOKEN: 4001,
+  UNSUPPORTED_PROTOCOL: 4002,
+  HANDSHAKE_REQUIRED: 4003,
+  REPLACED: 4004,
+});
+
+function makeRequest(id, method, params) {
+  const message = { jsonrpc: "2.0", id, method };
+  if (params !== undefined) {
+    message.params = params;
+  }
+  return message;
+}
+
+function makeNotification(method, params) {
+  const message = { jsonrpc: "2.0", method };
+  if (params !== undefined) {
+    message.params = params;
+  }
+  return message;
+}
+
+function makeResult(id, result) {
+  return { jsonrpc: "2.0", id, result: result === undefined ? null : result };
+}
+
+function makeError(id, code, message) {
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: { code, message, data: { name: ERROR_NAMES[code] || "error" } },
+  };
+}
+
+module.exports = {
+  CloseCode,
+  ENV_PORT,
+  ENV_TOKEN,
+  ERROR_NAMES,
+  ErrorCode,
+  HANDSHAKE_METHOD,
+  PROTOCOL_VERSIONS,
+  makeError,
+  makeNotification,
+  makeRequest,
+  makeResult,
+};
