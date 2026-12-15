@@ -183,8 +183,24 @@ sg_panel.Panel = new function() {
         }
     };
 
-    // Setup the Shotgun integration within the app.
+    // Setup the Shotgun integration within the app. If Photoshop is using the
+    // UXP plugin instead, the panel closes itself: Photoshop can reopen it
+    // from a saved workspace even though the manager doesn't.
     this.on_load = function() {
+        sg_uxp_mode.check(_cs_interface, function(uxp_in_use) {
+            if (uxp_in_use) {
+                console.log(
+                    "The Flow Production Tracking UXP plugin is in use. " +
+                    "Closing the CEP panel."
+                );
+                _cs_interface.closeExtension();
+                return;
+            }
+            _start();
+        });
+    };
+
+    const _start = function() {
 
         try {
 

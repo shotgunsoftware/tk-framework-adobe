@@ -41,8 +41,23 @@ sg_manager.Manager = new function() {
 
     // ---- public methods
 
-    // Setup the Shotgun integration within the app.
+    // Setup the Shotgun integration within the app, unless Photoshop is
+    // using the UXP plugin instead. Then the manager stays idle: it doesn't
+    // open the panel or start an engine.
     this.on_load = function() {
+        sg_uxp_mode.check(_cs_interface, function(uxp_in_use) {
+            if (uxp_in_use) {
+                console.log(
+                    "The Flow Production Tracking UXP plugin is in use. " +
+                    "The CEP extension stays inactive."
+                );
+                return;
+            }
+            _start();
+        });
+    };
+
+    const _start = function() {
 
         // Execute the startup payload and catch *any* errors. If there are
         // errors, display them in the panel if possible.
