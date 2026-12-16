@@ -51,8 +51,8 @@ def float_from_env(name, default, logger=None):
         return float(default)
     try:
         value = float(raw)
-        if value <= 0:
-            raise ValueError("must be greater than 0")
+        if not 0 < value < float("inf"):
+            raise ValueError("must be finite and greater than 0")
     except ValueError as error:
         (logger or logging.getLogger(__name__)).warning(
             "Ignoring %s=%r (%s); using %s.", name, raw, error, default
