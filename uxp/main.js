@@ -34,11 +34,16 @@ const logFileElement = document.getElementById("log-file");
 let connection = null;
 let connecting = false;
 let connected = false;
+// Set once a connection that worked has closed. The engine quits when the
+// panel disconnects, so connecting again can't work until Photoshop is
+// launched again.
+let ended = false;
 
-function setStatus(state, text) {
+// The Connect button only shows when trying again could work.
+function setStatus(state, text, canRetry = false) {
   statusElement.textContent = text;
   statusElement.setAttribute("data-state", state);
-  connectButton.hidden = state === "connecting" || state === "connected";
+  connectButton.hidden = !canRetry;
 }
 
 function addLogLine(level, message) {
@@ -74,6 +79,11 @@ function pluginVersion() {
   return (uxp.versions && uxp.versions.plugin) || "unknown";
 }
 
+// Ends text with exactly one full stop.
+function sentence(text) {
+  return `${String(text).trim().replace(/\.+$/, "")}.`;
+}
+
 function closeMessage(code, reason) {
   switch (code) {
     case protocol.CloseCode.INVALID_TOKEN:
@@ -83,7 +93,7 @@ function closeMessage(code, reason) {
     case protocol.CloseCode.REPLACED:
       return "Another Flow Production Tracking panel connected instead of this one.";
     default:
-      return `Disconnected from Flow Production Tracking${reason ? `: ${reason}` : "."}`;
+      return `Disconnected from Flow Production Tracking${reason ? `: ${sentence(reason)}` : "."} To reconnect, quit Photoshop and launch it again from Flow Production Tracking.`;
   }
 }
 
@@ -108,6 +118,7 @@ function onClose(code, reason) {
     return;
   }
   connected = false;
+  ended = true;
   setStatus("closed", closeMessage(code, reason));
 }
 
@@ -118,7 +129,7 @@ function onBusy(busy) {
 }
 
 async function connect() {
-  if (connecting || connected) {
+  if (connecting || connected || ended) {
     return;
   }
   connecting = true;
@@ -152,11 +163,14 @@ async function connect() {
       invalid_token: protocol.CloseCode.INVALID_TOKEN,
       unsupported_protocol: protocol.CloseCode.UNSUPPORTED_PROTOCOL,
     }[error.errorName];
+    // A rejected token or protocol won't change, so only other failures,
+    // like an engine that isn't listening yet, offer Connect.
     setStatus(
       "failed",
       rejectedWith
         ? closeMessage(rejectedWith)
-        : `Couldn't connect to Flow Production Tracking: ${error.message}`
+        : `Couldn't connect to Flow Production Tracking: ${sentence(error.message)} If this keeps happening, quit Photoshop and launch it again from Flow Production Tracking.`,
+      !rejectedWith
     );
     console.error("[Flow Production Tracking]", error);
   } finally {
