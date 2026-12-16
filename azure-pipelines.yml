@@ -58,7 +58,7 @@ jobs:
     inputs:
       versionSpec: "3.11"
 
-  - bash: npm install --no-audit --no-fund --no-package-lock
+  - bash: npm ci --no-audit --no-fund
     displayName: Install lint tools
     workingDirectory: uxp
 
