@@ -17,6 +17,7 @@ plugin.
 import base64
 import json
 import os
+import secrets
 import socket
 import struct
 import sys
@@ -30,7 +31,8 @@ from tk_framework_adobe import uxp_bridge  # noqa: E402
 from tk_framework_adobe import uxp_protocol as protocol  # noqa: E402
 from tk_framework_adobe.uxp_server import QtCore  # noqa: E402
 
-TOKEN = "0123456789abcdef0123456789abcdef"
+# A new random token each run, as the launcher generates.
+TOKEN = secrets.token_hex(16)
 
 
 def free_port():

@@ -14,6 +14,7 @@ Tests for the UXP message format and handshake checks. No Qt needed.
 
 import json
 import os
+import secrets
 import sys
 import unittest
 
@@ -21,7 +22,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 from tk_framework_adobe import uxp_protocol as protocol  # noqa: E402
 
-TOKEN = "0123456789abcdef0123456789abcdef"
+# A new random token each run, as the launcher generates.
+TOKEN = secrets.token_hex(16)
 
 
 def handshake(token=TOKEN, versions=(1,), request_id=1, **overrides):
@@ -117,7 +119,7 @@ class TestHandshake(unittest.TestCase):
         self.assertEqual(info.protocol_version, 1)
 
     def test_wrong_token(self):
-        for token in ("wrong", "", None, 12, TOKEN.upper()):
+        for token in ("wrong", "", None, 12, TOKEN[:-1], TOKEN + "0"):
             with self.assertRaises(protocol.ProtocolError) as context:
                 protocol.check_handshake(handshake(token=token, request_id=7), TOKEN)
             self.assertEqual(context.exception.code, protocol.ErrorCode.INVALID_TOKEN)
