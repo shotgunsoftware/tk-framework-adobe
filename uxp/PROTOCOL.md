@@ -126,8 +126,8 @@ that the plugin can show to users, and the error's name in `data.name`.
 | 1001 | `invalid_token` | The handshake's token is wrong. |
 | 1002 | `unsupported_protocol` | No common protocol version. |
 | 1003 | `handshake_required` | The first message wasn't a handshake. |
-| 1100 | `photoshop_busy` | The host is in a modal state (see below). |
-| 1101 | `cancelled` | The user cancelled the operation. |
+| 1100 | `photoshop_busy` | The host is in a modal state. Not sent yet (see Modal scopes and queueing). |
+| 1101 | `cancelled` | The user cancelled the operation. Not sent yet. |
 
 Code 1004 (`not_connected`) is used inside the Python bridge for requests that
 fail because the plugin isn't connected. It's never sent.
@@ -150,9 +150,9 @@ fail because the plugin isn't connected. It's never sent.
 - The engine treats the plugin as gone after 30 s without a pong or any other
   message, or at once when the socket closes.
 - Every engine request has a timeout, measured with a monotonic clock: 30 s by
-  default. Handlers that save, export or place files set their own. The timeout
-  includes time spent in the plugin's queue. A closed socket fails every pending
-  request at once.
+  default. A closed socket fails every pending request at once. Planned: handlers
+  that save, export or place files set their own timeout, and it includes time
+  spent in the plugin's queue.
 - The plugin never drops the connection for a slow engine. After 10 s without a
   reply it shows that the engine is busy.
 - The engine's server runs in its own thread, so pings and replies are handled
@@ -173,15 +173,34 @@ added.
 
 ## Modal scopes and queueing
 
+### Current state
+
+- The plugin can answer requests from the engine: `EngineConnection.setHandler`
+  registers a handler for a method, and a request for a method without one gets
+  `method_not_found`. No handlers are registered yet, so the engine doesn't send
+  requests.
+- Requests from the engine aren't queued: each handler runs as soon as its request
+  arrives.
+- `executeAsModalWithRetry` in `uxp/extendscript.js` handles a host in a modal
+  state. With a native dialog open or text being edited, `executeAsModal` throws
+  "host is in a modal state" (number 9) at once. The function retries every 0.5 s
+  for up to 2 s, then throws `PhotoshopBusyError` with the message "Photoshop is
+  busy. Close any open dialog or finish editing text, then try again." The only
+  caller is the environment read at connect, and the panel shows the message.
+- `photoshop_busy` (1100) and `cancelled` (1101) are defined in both
+  implementations but never sent.
+
+### Planned
+
+For when the first request handlers are added:
+
 - The plugin runs engine requests through one queue, one at a time, each handler
   in a single `executeAsModal` scope. The host doesn't do this for us: one
   plugin's `executeAsModal` calls run at the same time, interleaving at each
   `await`. Notifications and read-only requests that don't need a modal scope
   skip the queue.
-- With a native dialog open or text being edited, `executeAsModal` throws "host
-  is in a modal state" (number 9) at once. The plugin retries every 0.5 s for up
-  to 2 s, then replies with `photoshop_busy` and the message "Photoshop is busy.
-  Close any open dialog or finish editing text, then try again."
+- Handlers use `executeAsModalWithRetry`, and a host that stays in a modal state
+  gets a `photoshop_busy` reply with the message above.
 - A cancel from the host's progress bar rejects with "user cancelled" (number 2);
   the plugin replies with `cancelled`. Long handlers await between steps so
   cancel can take effect.
