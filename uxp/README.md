@@ -3,6 +3,9 @@
 The UXP plugin that connects Photoshop to the Toolkit engine. It replaces the CEP
 extension in `cep/` for Photoshop; the CEP extension stays for other engines.
 
+> **Work in progress.** The plugin only connects to the engine so far: the panel
+> doesn't show the context or run commands yet. Don't use it in production.
+
 Plain JavaScript (CommonJS modules), no bundler:
 
 | File | Purpose |
@@ -17,10 +20,18 @@ Plain JavaScript (CommonJS modules), no bundler:
 
 ## Try it
 
-1. Set `SHOTGUN_ADOBE_PHOTOSHOP_UXP=1` in the environment that starts the
-   Flow Production Tracking desktop app, then launch Photoshop 2025 or later
-   from it. The launcher starts the engine and passes Photoshop the port and
-   token.
+1. Turn on the UXP plugin, either:
+   - In the configuration: set `use_uxp_plugin: true` in tk-photoshopcc's
+     settings.
+   - On one machine: set `SHOTGUN_ADOBE_PHOTOSHOP_UXP=1` in the environment that
+     starts the Flow Production Tracking desktop app.
+
+   **Note:** when `SHOTGUN_ADOBE_PHOTOSHOP_UXP` is set, it takes precedence over
+   the `use_uxp_plugin` setting. `1` turns the UXP plugin on and `0` turns it
+   off, whatever the configuration says. When it isn't set, the setting decides.
+
+   Then launch Photoshop 2025 or later. The launcher starts the engine and passes
+   Photoshop the port and token.
 2. Load the plugin in Photoshop, either:
    - With the UXP Developer Tool (UDT): **Add Plugin**, pick `uxp/manifest.json`,
      then **Load**. Developer mode must be on in Photoshop's preferences.
