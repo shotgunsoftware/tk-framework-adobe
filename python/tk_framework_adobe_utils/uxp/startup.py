@@ -23,12 +23,12 @@ import subprocess
 import sys
 
 #: Environment variables read by the plugin (through ExtendScript ``$.getenv``)
-#: and by the engine. Keep in sync with ``tk_framework_adobe.uxp_bridge``.
+#: and by the engine. Keep in sync with ``tk_framework_adobe.uxp.bridge``.
 ENV_PORT = "SHOTGUN_ADOBE_UXP_PORT"
 ENV_TOKEN = "SHOTGUN_ADOBE_UXP_TOKEN"
 
 #: The engine process's entry point, relative to this file.
-BOOTSTRAP_SCRIPT = os.path.join(os.path.dirname(__file__), "uxp_bootstrap.py")
+BOOTSTRAP_SCRIPT = os.path.join(os.path.dirname(__file__), "bootstrap.py")
 
 
 def find_free_port():

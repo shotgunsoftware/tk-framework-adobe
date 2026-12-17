@@ -8,7 +8,7 @@
 // agreement to the Flow Production Tracking Toolkit Source Code License. All
 // rights not expressly granted therein are reserved by Autodesk.
 
-// Constants shared with the Python bridge (tk_framework_adobe/uxp_protocol.py).
+// Constants shared with the Python bridge (tk_framework_adobe/uxp/protocol.py).
 // The protocol is described in PROTOCOL.md; keep the three in sync.
 
 "use strict";

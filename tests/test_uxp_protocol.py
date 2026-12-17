@@ -20,7 +20,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from tk_framework_adobe import uxp_protocol as protocol  # noqa: E402
+from tk_framework_adobe.uxp import protocol  # noqa: E402
 
 # A new random token each run, as the launcher generates.
 TOKEN = secrets.token_hex(16)

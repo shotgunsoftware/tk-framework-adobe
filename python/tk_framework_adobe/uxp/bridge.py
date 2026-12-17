@@ -24,8 +24,8 @@ import logging
 import os
 import threading
 
-from . import uxp_protocol as protocol
-from .uxp_server import QtCore, UXPServerWorker
+from . import protocol
+from .server import QtCore, UXPServerWorker
 
 #: Environment variables the launcher sets for the engine and for Photoshop.
 ENV_PORT = "SHOTGUN_ADOBE_UXP_PORT"
@@ -83,7 +83,7 @@ class UXPRequestError(UXPError):
     """
     The plugin replied with an error. The message is meant for users as is.
 
-    :ivar int code: The error code (see ``uxp_protocol.ErrorCode``).
+    :ivar int code: The error code (see ``protocol.ErrorCode``).
     :ivar str name: The error's name, for example ``photoshop_busy``.
     """
 

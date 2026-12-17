@@ -27,9 +27,9 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from tk_framework_adobe import uxp_bridge  # noqa: E402
-from tk_framework_adobe import uxp_protocol as protocol  # noqa: E402
-from tk_framework_adobe.uxp_server import QtCore  # noqa: E402
+from tk_framework_adobe.uxp import bridge as uxp_bridge  # noqa: E402
+from tk_framework_adobe.uxp import protocol  # noqa: E402
+from tk_framework_adobe.uxp.server import QtCore  # noqa: E402
 
 # A new random token each run, as the launcher generates.
 TOKEN = secrets.token_hex(16)
@@ -432,13 +432,13 @@ class TestNoProxy(BridgeTestCase):
 
 class TestLauncherHelpers(unittest.TestCase):
     def test_env_names_match(self):
-        from tk_framework_adobe_utils import uxp_startup
+        from tk_framework_adobe_utils.uxp import startup as uxp_startup
 
         self.assertEqual(uxp_startup.ENV_PORT, uxp_bridge.ENV_PORT)
         self.assertEqual(uxp_startup.ENV_TOKEN, uxp_bridge.ENV_TOKEN)
 
     def test_connection_environment(self):
-        from tk_framework_adobe_utils import uxp_startup
+        from tk_framework_adobe_utils.uxp import startup as uxp_startup
 
         env = uxp_startup.connection_environment()
         port = int(env[uxp_bridge.ENV_PORT])

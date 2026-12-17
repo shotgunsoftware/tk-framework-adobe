@@ -11,7 +11,7 @@
 """
 Entry point of the engine process when the UXP plugin is used.
 
-Started by the launcher (see ``uxp_startup.start_engine_process``) with
+Started by the launcher (see ``startup.start_engine_process``) with
 ``TANK_CONTEXT``, ``TANK_ENGINE``, the port and the token in its environment, and
 tk-core on ``PYTHONPATH``. Starts the engine, which listens for the plugin, then
 runs the Qt event loop until the engine quits.
@@ -31,7 +31,10 @@ APP_NAME = "Flow Production Tracking Framework for Adobe"
 
 
 def bootstrap():
-    framework_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+    # This file is python/tk_framework_adobe_utils/uxp/bootstrap.py.
+    framework_root = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "..")
+    )
     sys.path.insert(0, os.path.join(framework_root, "python"))
 
     import sgtk

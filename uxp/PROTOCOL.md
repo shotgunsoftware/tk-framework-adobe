@@ -6,8 +6,8 @@ reuse it.
 
 Implementations:
 
-- Python: `python/tk_framework_adobe/uxp_protocol.py` (messages and handshake),
-  `uxp_server.py` (transport) and `uxp_bridge.py` (engine API).
+- Python: `python/tk_framework_adobe/uxp/protocol.py` (messages and handshake),
+  `server.py` (transport) and `bridge.py` (engine API).
 - JavaScript: `uxp/protocol.js` (constants), `uxp/connection.js` (transport).
 
 Keep the three in sync with this document.

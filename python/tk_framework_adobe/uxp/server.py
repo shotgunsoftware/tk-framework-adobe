@@ -22,7 +22,7 @@ import logging
 import sys
 import time
 
-from . import uxp_protocol as protocol
+from . import protocol
 
 
 def import_qt():
@@ -84,7 +84,7 @@ class UXPServerWorker(QtCore.QObject):
     thread: call it only through signals, never directly from another thread.
 
     :signal handshake_completed(object): The plugin sent a valid handshake. The
-        value is a :class:`~uxp_protocol.HandshakeInfo`.
+        value is a :class:`~protocol.HandshakeInfo`.
     :signal connection_closed(int, str): The authenticated connection closed or
         was dropped. The values are the close code and reason.
     :signal notification_received(str, object): The plugin sent a notification.
@@ -122,7 +122,7 @@ class UXPServerWorker(QtCore.QObject):
         :param callable handshake_result: Called with no arguments to build the
             handshake reply's result. Must be thread-safe.
         :param callable open_handler: Called in the server thread with the
-            :class:`~uxp_protocol.HandshakeInfo` when a plugin connects, before
+            :class:`~protocol.HandshakeInfo` when a plugin connects, before
             ``handshake_completed`` is emitted. Must be thread-safe.
         :param callable response_handler: Called in the server thread with each
             response from the plugin. Must be thread-safe.
