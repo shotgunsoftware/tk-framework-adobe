@@ -20,13 +20,19 @@ from sgtk.util.filesystem import (
 from . import environment_utils
 
 
-def ensure_extension_up_to_date(logger):
+def ensure_extension_up_to_date(logger, install_if_missing=True):
     """
     Carry out the necessary operations needed in order for the
     Adobe extension to be recognized.
 
     This inlcudes copying the extension from the engine location
     to a OS-specific location.
+
+    :param logger: The logger to use.
+    :param bool install_if_missing: If False, only update an extension that's
+        already installed. Launches that use the UXP plugin pass False: an
+        older installed extension doesn't know to stay inactive, but a machine
+        without one doesn't need it.
     """
 
     # the basic plugin needs to be installed in order to launch the Adobe
@@ -35,7 +41,7 @@ def ensure_extension_up_to_date(logger):
     if "SHOTGUN_ADOBE_DISABLE_AUTO_INSTALL" not in os.environ:
         logger.debug("Ensuring Adobe extension is up-to-date...")
         try:
-            __ensure_extension_up_to_date(logger)
+            __ensure_extension_up_to_date(logger, install_if_missing)
         except Exception:
             exc = traceback.format_exc()
             raise sgtk.TankError(
@@ -50,7 +56,7 @@ def ensure_extension_up_to_date(logger):
             )
 
 
-def __ensure_extension_up_to_date(logger):
+def __ensure_extension_up_to_date(logger, install_if_missing=True):
     """
     Ensure the basic Adobe extension is installed in the OS-specific location
     and that it matches the extension bundled with the installed engine.
@@ -105,6 +111,9 @@ def __ensure_extension_up_to_date(logger):
     # check to see if the extension is installed in the CEP extensions directory
     # if not installed, install it
     if not os.path.exists(installed_ext_dir):
+        if not install_if_missing:
+            logger.debug("Extension not installed. Nothing to update.")
+            return
         logger.debug("Extension not installed. Installing it!")
         __install_extension(bundled_ext_path, installed_ext_dir, logger)
         return

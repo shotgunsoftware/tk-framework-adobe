@@ -1,0 +1,13 @@
+{
+  "name": "fptr-photoshop-uxp",
+  "private": true,
+  "description": "Flow Production Tracking UXP plugin for Photoshop. Plain JavaScript, no bundler: this file only provides the lint tooling.",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "scripts": {
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0"
+  }
+}
