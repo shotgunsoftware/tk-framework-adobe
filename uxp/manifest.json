@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "com.autodesk.fptr.photoshop",
   "name": "Flow Production Tracking",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "main": "index.html",
   "host": {
     "app": "PS",

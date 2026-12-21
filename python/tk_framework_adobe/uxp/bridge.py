@@ -15,16 +15,19 @@ Bridge between a Toolkit engine and the UXP plugin.
 :class:`~tk_framework_adobe.adobe_bridge.AdobeBridge` (signals,
 ``get_or_create``, ``send_*``, ``log_message``, ``ping``, ``disconnect``), so an
 engine can switch between the two. It has no ExtendScript proxy: the engine
-calls named handlers in the plugin with :meth:`UXPBridge.call` instead.
+calls named handlers in the plugin instead, through typed methods such as
+:meth:`UXPBridge.list_documents`, or :meth:`UXPBridge.call`.
 
 Unlike ``AdobeBridge``, the engine is the server: the plugin connects to it.
 """
 
+import contextlib
 import logging
 import os
 import threading
 
 from . import protocol
+from .documents import Document
 from .server import QtCore, UXPServerWorker
 
 #: Environment variables the launcher sets for the engine and for Photoshop.
@@ -105,8 +108,10 @@ class UXPMessageEmitter(QtCore.QObject):
         with this id.
     :signal run_tests_request_received: The plugin asked to run the tests.
     :signal state_requested: The plugin asked for the engine's state.
-    :signal active_document_changed(str): The active document changed. The value
-        is its path, or an empty string if it hasn't been saved.
+    :signal active_document_changed(str): The active document, or its path,
+        changed. The value is its path, or an empty string if it hasn't been
+        saved or no document is open. Not emitted for changes made while
+        :meth:`UXPBridge.document_events_suppressed` is in effect.
     :signal connected: The plugin connected and its handshake was accepted.
     :signal disconnected: The plugin's connection closed or was dropped.
     :signal notification_received(str, object): Any notification from the
@@ -221,6 +226,7 @@ class UXPBridge(object):
         self._connected = threading.Event()
         self._host_info = None
         self._log_guard = threading.local()
+        self._suppress_depth = 0
 
         self._emitter = UXPMessageEmitter()
         self._commands = _Commands()
@@ -440,6 +446,103 @@ class UXPBridge(object):
         )
 
     ##########################################################################################
+    # host and documents
+
+    def get_host_info(self):
+        """
+        Asks the plugin about the host application.
+
+        :returns: A dict with ``app`` (for example ``PHSP``), ``name`` (for
+            example ``Photoshop``) and ``version`` (for example ``27.1.0``).
+        :raises UXPError: See :meth:`call`.
+        """
+        return self.call("get_host_info")
+
+    def get_active_document(self):
+        """
+        :returns: The active :class:`Document`, or None if no document is open.
+        :raises UXPError: See :meth:`call`.
+        """
+        return Document.from_dict(self.call("get_active_document"))
+
+    def get_active_document_path(self):
+        """
+        Like ``AdobeBridge.get_active_document_path``.
+
+        :returns: The active document's path, or None if no document is open or
+            the active one has never been saved.
+        :raises UXPError: See :meth:`call`.
+        """
+        document = self.get_active_document()
+        return document.path if document else None
+
+    def list_documents(self):
+        """
+        Lists every open document in one call.
+
+        :returns: A list of :class:`Document`, in the host's order. The active
+            one has ``active`` set.
+        :raises UXPError: See :meth:`call`.
+        """
+        result = self.call("list_documents") or {}
+        return [Document.from_dict(data) for data in result.get("documents", [])]
+
+    def set_active_document(self, document):
+        """
+        Makes a document the active one.
+
+        The plugin reports the change like a user's, through
+        :attr:`active_document_changed`, unless it's made while
+        :meth:`document_events_suppressed` is in effect.
+
+        :param document: A :class:`Document`, or a document id.
+        :returns: The active :class:`Document`.
+        :raises UXPRequestError: With the name ``document_not_found`` if the
+            document isn't open any more, or ``photoshop_busy`` if the host is
+            in a modal state. See :meth:`call` for the others.
+        """
+        document_id = document.id if isinstance(document, Document) else document
+        return Document.from_dict(
+            self.call("set_active_document", {"id": int(document_id)})
+        )
+
+    def set_environment(self, variables):
+        """
+        Sets environment variables in the host's process, with ExtendScript's
+        ``$.setenv``. Processes the host starts afterwards inherit them.
+
+        :param dict variables: Names and string values.
+        :raises UXPError: See :meth:`call`.
+        """
+        self.call("set_environment", {"variables": dict(variables)})
+
+    @contextlib.contextmanager
+    def document_events_suppressed(self):
+        """
+        A context manager that stops the plugin from reporting changes of
+        active document, for example while the engine switches documents
+        itself.
+
+        The plugin keeps track of the active document while suppressed, and
+        takes the one that's active at the end as its new starting point: a
+        change made inside the block is never reported, even if the host's
+        event for it arrives late. Nesting is supported.
+        """
+        with self._lock:
+            self._suppress_depth += 1
+            first = self._suppress_depth == 1
+        if first:
+            self.notify("suppress_document_events", {"suppressed": True})
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._suppress_depth -= 1
+                last = self._suppress_depth == 0
+            if last:
+                self.notify("suppress_document_events", {"suppressed": False})
+
+    ##########################################################################################
     # AdobeBridge-compatible API
 
     def ping(self):
@@ -575,6 +678,18 @@ class UXPBridge(object):
             self._emitter.logging_received.emit(
                 str(params.get("level", "info")), str(params.get("message", ""))
             )
+        elif method == "active_document_changed":
+            try:
+                document = Document.from_dict(params.get("document"))
+            except ValueError as error:
+                self.logger.warning("Ignoring a document change: %s" % error)
+            else:
+                self._log_network(
+                    "Active document changed (%s): %r" % (params.get("event"), document)
+                )
+                self._emitter.active_document_changed.emit(
+                    (document.path if document else None) or ""
+                )
         self._emitter.notification_received.emit(method, params)
 
     def _log_network(self, message):

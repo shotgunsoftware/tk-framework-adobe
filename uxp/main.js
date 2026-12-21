@@ -9,7 +9,8 @@
 // rights not expressly granted therein are reserved by Autodesk.
 
 // The Flow Production Tracking panel: connects to the engine the launcher
-// started, shows the connection status and the engine's log messages.
+// started, shows the connection status and the engine's log messages, answers
+// the engine's requests and tells it when the active document changes.
 //
 // The plugin loads when its panel first opens. A panel left open when Photoshop
 // quit reopens, and connects, at the next start-up.
@@ -20,11 +21,10 @@ const uxp = require("uxp");
 const protocol = require("./protocol.js");
 const { getEnvironment } = require("./extendscript.js");
 const { EngineConnection } = require("./connection.js");
+const { createHandlers, registerHandlers } = require("./handlers.js");
+const { DocumentWatcher, hostInfo } = require("./photoshop.js");
 
 const MAX_LOG_LINES = 500;
-
-// Host application codes, as CEP named them.
-const HOST_APP_CODES = { photoshop: "PHSP" };
 
 const statusElement = document.getElementById("status");
 const connectButton = document.getElementById("connect");
@@ -38,6 +38,15 @@ let connected = false;
 // panel disconnects, so connecting again can't work until Photoshop is
 // launched again.
 let ended = false;
+
+const documentWatcher = new DocumentWatcher({
+  log,
+  onChange(doc, event) {
+    if (connection && connected) {
+      connection.notify("active_document_changed", { document: doc, event });
+    }
+  },
+});
 
 // The Connect button only shows when trying again could work.
 function setStatus(state, text, canRetry = false) {
@@ -64,15 +73,6 @@ function log(level, message) {
   if (connection && connected) {
     connection.notify("log", { level, message });
   }
-}
-
-function hostInfo() {
-  const name = String(uxp.host.name || "");
-  return {
-    app: HOST_APP_CODES[name.toLowerCase()] || name,
-    name,
-    version: String(uxp.host.version || ""),
-  };
 }
 
 function pluginVersion() {
@@ -106,6 +106,9 @@ function onNotification(method, params) {
     case "set_log_file_path":
       logFileElement.textContent = params.path ? `Log file: ${params.path}` : "";
       break;
+    case "suppress_document_events":
+      documentWatcher.setSuppressed(Boolean(params.suppressed));
+      break;
     default:
       // Context, commands and the rest are shown by later versions of the panel.
       console.log(`[Flow Production Tracking] Not handled yet: ${method}`);
@@ -119,7 +122,13 @@ function onClose(code, reason) {
   }
   connected = false;
   ended = true;
+  stopDocumentWatcher();
   setStatus("closed", closeMessage(code, reason));
+}
+
+function stopDocumentWatcher() {
+  documentWatcher.setSuppressed(false);
+  documentWatcher.stop().catch((error) => console.error("[Flow Production Tracking]", error));
 }
 
 function onBusy(busy) {
@@ -147,12 +156,23 @@ async function connect() {
     }
 
     connection = new EngineConnection({ log, onBusy, onClose, onNotification });
+    registerHandlers(connection, createHandlers({ watcher: documentWatcher }));
     const reply = await connection.connect(port, token, {
       host: hostInfo(),
       plugin: { version: pluginVersion() },
     });
     connected = true;
     setStatus("connected", "Connected");
+    // The engine reads the active document when the panel connects, so the
+    // watcher only reports changes from now on.
+    try {
+      await documentWatcher.start();
+    } catch (error) {
+      log(
+        "error",
+        `Couldn't watch for document changes, so the context won't follow the active document: ${error.message}`
+      );
+    }
     const engine = reply.engine || {};
     log(
       "debug",

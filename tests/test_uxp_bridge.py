@@ -422,6 +422,192 @@ class TestKeepalive(BridgeTestCase):
         self.assertFalse(self.bridge.is_connected)
 
 
+SHOT_A = "/projects/demo/shots/a/a_v001.psd"
+SHOT_B = "/projects/demo/shots/b/b_v001.psd"
+
+DOCUMENTS = [
+    {"id": 1, "name": "a_v001.psd", "path": SHOT_A, "saved": True, "active": False},
+    {"id": 2, "name": "b_v001.psd", "path": SHOT_B, "saved": False, "active": True},
+    {"id": 3, "name": "Untitled-1", "path": None, "saved": False, "active": False},
+]
+
+
+class TestDocuments(BridgeTestCase):
+    """
+    The host and document methods, with the client answering as the plugin's
+    handlers do.
+    """
+
+    def answer(self, client, reply):
+        """
+        Answers the next request from the bridge in a thread.
+
+        :param reply: Called with the request; returns the result, or a
+            ``(code, message)`` tuple for an error.
+        :returns: A list that gets the request.
+        """
+        requests = []
+
+        def plugin():
+            request = client.recv()
+            requests.append(request)
+            result = reply(request)
+            if isinstance(result, tuple):
+                client.send(protocol.make_error(request["id"], *result))
+            else:
+                client.send(protocol.make_result(request["id"], result))
+
+        thread = threading.Thread(target=plugin)
+        thread.start()
+        self.addCleanup(thread.join)
+        return requests
+
+    def test_get_host_info(self):
+        client = self.connected_client()
+        info = {"app": "PHSP", "name": "Photoshop", "version": "27.1.0"}
+        requests = self.answer(client, lambda request: info)
+        self.assertEqual(self.bridge.get_host_info(), info)
+        self.assertEqual(requests[0]["method"], "get_host_info")
+
+    def test_list_documents(self):
+        client = self.connected_client()
+        requests = self.answer(client, lambda request: {"documents": DOCUMENTS})
+        documents = self.bridge.list_documents()
+        self.assertEqual(requests[0]["method"], "list_documents")
+        self.assertEqual([document.id for document in documents], [1, 2, 3])
+        self.assertEqual(
+            [document.path for document in documents], [SHOT_A, SHOT_B, None]
+        )
+        self.assertEqual(
+            [document.active for document in documents], [False, True, False]
+        )
+        self.assertFalse(documents[1].saved)
+
+    def test_get_active_document(self):
+        client = self.connected_client()
+        self.answer(client, lambda request: DOCUMENTS[1])
+        document = self.bridge.get_active_document()
+        self.assertIsInstance(document, uxp_bridge.Document)
+        self.assertEqual(document.id, 2)
+        self.assertEqual(document.path, SHOT_B)
+
+    def test_no_active_document(self):
+        client = self.connected_client()
+        self.answer(client, lambda request: None)
+        self.assertIsNone(self.bridge.get_active_document())
+        self.answer(client, lambda request: None)
+        self.assertIsNone(self.bridge.get_active_document_path())
+
+    def test_unsaved_active_document_has_no_path(self):
+        client = self.connected_client()
+        self.answer(client, lambda request: dict(DOCUMENTS[2], path=""))
+        self.assertIsNone(self.bridge.get_active_document_path())
+
+    def test_set_active_document(self):
+        client = self.connected_client()
+        for document in (uxp_bridge.Document(id=1, name="a_v001.psd"), 1):
+            requests = self.answer(
+                client, lambda request: dict(DOCUMENTS[0], active=True)
+            )
+            result = self.bridge.set_active_document(document)
+            self.assertEqual(requests[0]["method"], "set_active_document")
+            self.assertEqual(requests[0]["params"], {"id": 1})
+            self.assertEqual(result.id, 1)
+            self.assertTrue(result.active)
+
+    def test_set_active_document_not_open(self):
+        client = self.connected_client()
+        self.answer(
+            client,
+            lambda request: (
+                protocol.ErrorCode.DOCUMENT_NOT_FOUND,
+                "No open document has the id 9. It might have been closed.",
+            ),
+        )
+        with self.assertRaises(uxp_bridge.UXPRequestError) as context:
+            self.bridge.set_active_document(9)
+        self.assertEqual(context.exception.name, "document_not_found")
+
+    def test_set_environment(self):
+        client = self.connected_client()
+        requests = self.answer(client, lambda request: None)
+        self.bridge.set_environment({"TANK_CONTEXT": "serialized"})
+        self.assertEqual(requests[0]["method"], "set_environment")
+        self.assertEqual(
+            requests[0]["params"], {"variables": {"TANK_CONTEXT": "serialized"}}
+        )
+
+    def test_active_document_changed(self):
+        paths = []
+        self.bridge.active_document_changed.connect(paths.append)
+        client = self.connected_client()
+        for document in (DOCUMENTS[1], DOCUMENTS[2], None, {"name": "no id"}):
+            client.send(
+                protocol.make_notification(
+                    "active_document_changed",
+                    {"document": document, "event": "select"},
+                )
+            )
+        client.send(protocol.make_notification("log", {"message": "last"}))
+        received = []
+        self.bridge.logging_received.connect(lambda *args: received.append(args))
+        self.assertTrue(wait_for(lambda: received))
+        # An unsaved document and no document both give an empty path; a
+        # malformed document is ignored.
+        self.assertEqual(paths, [SHOT_B, "", ""])
+
+    def test_document_events_suppressed(self):
+        client = self.connected_client()
+        with self.bridge.document_events_suppressed():
+            with self.bridge.document_events_suppressed():
+                pass
+            self.bridge.log_message("info", "inside")
+        self.bridge.log_message("info", "after")
+        messages = [client.recv() for _ in range(4)]
+        self.assertEqual(
+            [(message["method"], message["params"]) for message in messages],
+            [
+                ("suppress_document_events", {"suppressed": True}),
+                ("log_message", {"level": "info", "message": "inside"}),
+                ("suppress_document_events", {"suppressed": False}),
+                ("log_message", {"level": "info", "message": "after"}),
+            ],
+        )
+
+    def test_document_events_suppressed_ends_on_error(self):
+        client = self.connected_client()
+        with self.assertRaises(RuntimeError):
+            with self.bridge.document_events_suppressed():
+                raise RuntimeError("failed")
+        self.assertEqual(client.recv()["params"], {"suppressed": True})
+        self.assertEqual(client.recv()["params"], {"suppressed": False})
+
+
+class TestDocument(unittest.TestCase):
+    def test_from_dict(self):
+        document = uxp_bridge.Document.from_dict(DOCUMENTS[0])
+        self.assertEqual(
+            (document.id, document.name, document.path, document.saved),
+            (1, "a_v001.psd", SHOT_A, True),
+        )
+        self.assertIsNone(uxp_bridge.Document.from_dict(None))
+        for data in ({}, {"id": "1"}, [1]):
+            with self.assertRaises(ValueError):
+                uxp_bridge.Document.from_dict(data)
+
+    def test_empty_path_is_none(self):
+        self.assertIsNone(uxp_bridge.Document(id=1, name="Untitled-1", path="").path)
+
+    def test_equal_by_id(self):
+        first = uxp_bridge.Document(id=1, name="a.psd", path="/a.psd")
+        renamed = uxp_bridge.Document(id=1, name="b.psd", path="/b.psd")
+        other = uxp_bridge.Document(id=2, name="a.psd", path="/a.psd")
+        self.assertEqual(first, renamed)
+        self.assertNotEqual(first, other)
+        self.assertEqual(len({first, renamed, other}), 2)
+        self.assertNotEqual(first, 1)
+
+
 class TestNoProxy(BridgeTestCase):
     def test_proxy_attributes_raise_a_clear_error(self):
         with self.assertRaises(AttributeError) as context:

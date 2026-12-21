@@ -3,8 +3,9 @@
 The UXP plugin that connects Photoshop to the Toolkit engine. It replaces the CEP
 extension in `cep/` for Photoshop; the CEP extension stays for other engines.
 
-> **Work in progress.** The plugin only connects to the engine so far: the panel
-> doesn't show the context or run commands yet. Don't use it in production.
+> **Work in progress.** The plugin connects to the engine, and the context
+> follows the active document, but the panel doesn't show the context or run
+> commands yet. Don't use it in production.
 
 Plain JavaScript (CommonJS modules), no bundler:
 
@@ -14,9 +15,12 @@ Plain JavaScript (CommonJS modules), no bundler:
 | `index.html` | The panel. |
 | `main.js` | Panel logic: reads the launcher's port and token, connects, shows status and log messages. |
 | `connection.js` | WebSocket and JSON-RPC client. |
-| `extendscript.js` | Runs ExtendScript through batchPlay, including `$.getenv`. |
+| `handlers.js` | The handlers the engine calls, and the queue modal handlers run in. |
+| `photoshop.js` | Host info, documents, and the watcher that reports active document changes. |
+| `extendscript.js` | Runs ExtendScript through batchPlay, including `$.getenv` and `$.setenv`. |
 | `protocol.js` | Constants shared with the Python bridge. |
 | `PROTOCOL.md` | The protocol between the plugin and the engine. |
+| `test/` | Unit tests, run in Node.js with fake `photoshop` and `uxp` modules. Not packaged. |
 
 ## Try it
 
@@ -64,13 +68,17 @@ Things to know:
   Photoshop's **Plugins** panel.
 - UDT's **Reload** doesn't pick up manifest changes. Restart Photoshop.
 
-## Lint
+## Lint and test
 
 ```shell
 cd uxp
 npm ci
 npm run lint
+npm test
 ```
+
+The tests use Node.js's built-in test runner (Node.js 20 or later) and need no
+other packages.
 
 ## Debugging
 

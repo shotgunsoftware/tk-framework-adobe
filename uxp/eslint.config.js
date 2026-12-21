@@ -41,4 +41,12 @@ module.exports = [
       strict: ["error", "global"],
     },
   },
+  {
+    // Unit tests run in Node.js with fakes for the UXP modules.
+    files: ["test/**/*.js"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: { global: "writable" },
+    },
+  },
 ];

@@ -53,9 +53,12 @@ class ErrorCode(object):
     # plugin isn't connected or the connection closed.
     NOT_CONNECTED = 1004
 
-    # Host. Reserved here so both sides agree on them; used from S6 onwards.
+    # Host.
     PHOTOSHOP_BUSY = 1100
     CANCELLED = 1101
+
+    # Documents.
+    DOCUMENT_NOT_FOUND = 1200
 
 
 ERROR_NAMES = {
@@ -70,6 +73,7 @@ ERROR_NAMES = {
     ErrorCode.NOT_CONNECTED: "not_connected",
     ErrorCode.PHOTOSHOP_BUSY: "photoshop_busy",
     ErrorCode.CANCELLED: "cancelled",
+    ErrorCode.DOCUMENT_NOT_FOUND: "document_not_found",
 }
 
 
