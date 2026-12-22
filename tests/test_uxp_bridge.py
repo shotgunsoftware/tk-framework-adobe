@@ -528,6 +528,12 @@ class TestDocuments(BridgeTestCase):
             self.bridge.set_active_document(9)
         self.assertEqual(context.exception.name, "document_not_found")
 
+    def test_set_active_document_rejects_other_ids(self):
+        self.connected_client()
+        for document_id in (1.5, True, "1", None):
+            with self.assertRaises(TypeError):
+                self.bridge.set_active_document(document_id)
+
     def test_unexpected_replies_raise_uxp_errors(self):
         client = self.connected_client()
         calls = (

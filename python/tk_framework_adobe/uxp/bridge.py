@@ -509,14 +509,18 @@ class UXPBridge(object):
 
         :param document: A :class:`Document`, or a document id.
         :returns: The active :class:`Document`.
+        :raises TypeError: If the document id isn't an int.
         :raises UXPRequestError: With the name ``document_not_found`` if the
             document isn't open any more, or ``photoshop_busy`` if the host is
             in a modal state. See :meth:`call` for the others.
         """
         document_id = document.id if isinstance(document, Document) else document
+        # Don't convert: int(1.5) would select document 1.
+        if not isinstance(document_id, int) or isinstance(document_id, bool):
+            raise TypeError("Not a document id: %r" % (document_id,))
         return self._document_from_reply(
             "set_active_document",
-            self.call("set_active_document", {"id": int(document_id)}),
+            self.call("set_active_document", {"id": document_id}),
         )
 
     @staticmethod
