@@ -234,6 +234,7 @@ class UXPBridge(object):
         self._host_info = None
         self._log_guard = threading.local()
         self._suppress_depth = 0
+        self._suppress_lock = threading.Lock()
 
         self._emitter = UXPMessageEmitter()
         self._commands = _Commands()
@@ -558,19 +559,19 @@ class UXPBridge(object):
         change made inside the block is never reported, even if the host's
         event for it arrives late. Nesting is supported.
         """
-        with self._lock:
+        # Notify under the lock, so that the plugin gets the notifications in
+        # the same order as the depth changes, whatever the threads.
+        with self._suppress_lock:
             self._suppress_depth += 1
-            first = self._suppress_depth == 1
-        if first:
-            self.notify("suppress_document_events", {"suppressed": True})
+            if self._suppress_depth == 1:
+                self.notify("suppress_document_events", {"suppressed": True})
         try:
             yield
         finally:
-            with self._lock:
+            with self._suppress_lock:
                 self._suppress_depth -= 1
-                last = self._suppress_depth == 0
-            if last:
-                self.notify("suppress_document_events", {"suppressed": False})
+                if self._suppress_depth == 0:
+                    self.notify("suppress_document_events", {"suppressed": False})
 
     ##########################################################################################
     # AdobeBridge-compatible API
