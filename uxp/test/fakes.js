@@ -15,6 +15,7 @@
 
 "use strict";
 
+const assert = require("node:assert/strict");
 const Module = require("module");
 
 class FakeDocument {
@@ -78,6 +79,8 @@ const photoshop = {
 };
 
 const files = {};
+// The URLs getEntryWithUrl was given.
+const urlsRead = [];
 
 const uxp = {
   host: { name: "Photoshop", version: "27.1.0" },
@@ -100,6 +103,20 @@ const uxp = {
       },
       createSessionToken(file) {
         return `token-for-${file.name}`;
+      },
+      // Reads files from `files`, keyed by path, for "file:" URLs.
+      async getEntryWithUrl(url) {
+        urlsRead.push(url);
+        const path = url.replace(/^file:/, "");
+        if (!(path in files)) {
+          throw new Error(`Could not find an entry of ${url}`);
+        }
+        return {
+          async read(options) {
+            assert.equal(options.format, "utf8");
+            return files[path];
+          },
+        };
       },
     },
   },
@@ -129,6 +146,7 @@ function reset(documents = []) {
   for (const name of Object.keys(files)) {
     delete files[name];
   }
+  urlsRead.length = 0;
 }
 
 // Activates a document as the user would, and sends Photoshop's event.
@@ -185,6 +203,7 @@ module.exports = {
   listeners,
   photoshop,
   reset,
+  urlsRead,
   userActivates,
   uxp,
 };

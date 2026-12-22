@@ -40,9 +40,67 @@ both:
 | --- | --- |
 | `SHOTGUN_ADOBE_UXP_PORT` | The engine's port. |
 | `SHOTGUN_ADOBE_UXP_TOKEN` | The token the plugin sends in its handshake. |
+| `SHOTGUN_ADOBE_UXP_STATUS_FILE` | The engine process's status file. See Start-up and failures. |
 
-If the variables aren't set, the host application wasn't started by Toolkit and
-the plugin doesn't connect.
+If the port and token aren't set, the host application wasn't started by
+Toolkit and the plugin doesn't connect.
+
+## Start-up and failures
+
+The engine starts before the host application, but it only listens once its
+apps start loading, and it can fail before that. So the plugin learns the
+engine's state in two ways:
+
+- **While it can't connect**, from the status file. The plugin tries to
+  connect every second; after each failed try, it reads the file.
+- **Once connected**, from the engine: the plugin sends `get_state` after each
+  handshake, and the engine sends `set_state` when its state changes. The
+  engine's server thread answers `get_state`, so it's answered while the
+  engine's main thread is still loading apps.
+
+### Status file
+
+A JSON object, written by the launcher before it starts the engine process,
+then by the engine process (`tk_framework_adobe_utils/uxp/bootstrap.py`). It's
+replaced as a whole, never written in place.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `port` | integer | The engine's port. The plugin ignores a file for another port, for example an earlier launch's. |
+| `state` | string | `starting`, `error`, `pyside_unavailable` or `stopped`. |
+| `progress` | number or null | `starting`: from 0 to 1. |
+| `message` | string or null | What's happening, or the error. |
+| `stack` | string or null | `error`: the traceback. |
+| `log_file` | string or null | Toolkit's log file, once Toolkit logging has started. |
+| `process_log` | string or null | The engine process's output, which has everything logged before Toolkit logging started. |
+| `python` | string or null | The Python interpreter the engine runs with. |
+
+Rules:
+
+- `error`, `pyside_unavailable` and `stopped` are final: the engine process
+  has exited or is exiting, and the plugin stops trying to connect.
+- If the plugin can't connect, and the file hasn't changed, for 120 s, it says
+  the engine didn't start in time and offers to try again. It keeps trying
+  every 5 s meanwhile, in case the engine is only slow.
+- If the connection closes, the plugin reads the file: a final state is shown
+  as such. Otherwise close code 1001 means the engine shut down, and any other
+  code that it stopped unexpectedly.
+- If the plugin never connected, it shows the end of `process_log` in its log
+  console, since the engine's messages are nowhere else.
+
+### Engine state
+
+`get_state`'s result, and `set_state`'s params:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `state` | string | `starting` or `ready`. |
+| `progress` | number or null | `starting`: from 0 to 1. |
+| `message` | string or null | `starting`: what the engine is doing, for example `Loading apps…`. |
+| `log_file` | string or null | Toolkit's log file. |
+
+Once the engine is `ready`, the panel shows the context the engine sends. An
+engine that answers `get_state` with `method_not_found` is taken as `ready`.
 
 ## Handshake
 
@@ -204,7 +262,8 @@ added.
 | Method | Kind | Params | Description |
 | --- | --- | --- | --- |
 | `handshake` | Request | See above. | Must be the first message. |
-| `log` | Notification | `level`, `message` | Writes a plugin message to the engine's log. Levels: `debug`, `info`, `warn`, `error`. |
+| `get_state` | Request | None | The engine's state. See Engine state. |
+| `log` | Notification | `level`, `message` | Writes a plugin message to the engine's log file, if the file's level lets it through. Levels: `debug`, `info`, `warn`, `error`. Messages logged before the plugin connects (up to 200) are sent after the handshake. |
 | `active_document_changed` | Notification | `document`, `event` | The active document, or its path, changed. See Documents. |
 
 ### Engine to plugin
@@ -219,12 +278,13 @@ Requests, answered by the plugin's handlers:
 | `set_active_document` | Yes | `id` | Makes the document active and returns it. Errors: `invalid_params` without an integer id, `document_not_found`. |
 | `set_environment` | Yes | `variables`: names and string values | Sets them in the host's environment with ExtendScript `$.setenv`; the result is null. Processes the host starts afterwards inherit them. |
 
-Notifications. Payloads other than `log_message`, `set_log_file_path` and
-`suppress_document_events` are provisional until the panel shows them.
+Notifications. The payloads of `set_context_display`, `set_context_thumbnail`
+and `set_commands` are provisional until the panel shows them in full.
 
 | Method | Params | Description |
 | --- | --- | --- |
-| `log_message` | `level`, `message` | A line for the panel's log. |
+| `set_state` | See Engine state. | The engine's state changed. |
+| `log_message` | `level`, `message` | A message for the panel's log console. A multi-line message, like a traceback, keeps its level on every line. |
 | `set_log_file_path` | `path` | The engine's log file, to point users to. |
 | `suppress_document_events` | `suppressed` | Starts or stops leaving out document changes. See Documents. |
 | `context_about_to_change` | None | The context is about to change. |

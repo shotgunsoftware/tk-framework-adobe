@@ -18,9 +18,11 @@ import base64
 import json
 import os
 import secrets
+import shutil
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -372,6 +374,71 @@ class TestUXPBridge(BridgeTestCase):
         self.assertEqual(reply["id"], 5)
         self.assertEqual(reply["error"]["data"]["name"], "method_not_found")
 
+    def test_get_state(self):
+        client = self.connected_client()
+        client.send(protocol.make_request(6, "get_state"))
+        self.assertEqual(
+            client.recv(),
+            protocol.make_result(
+                6,
+                {
+                    "state": "starting",
+                    "progress": None,
+                    "message": None,
+                    "log_file": None,
+                },
+            ),
+        )
+
+    def test_startup_progress_and_ready(self):
+        self.bridge.set_startup_progress(0.5, "Loading apps…")
+        self.bridge.send_log_file_path("/tmp/tk-photoshopcc.log")
+        client = self.connected_client()
+        # Buffered notifications come first, then the answer to get_state.
+        self.assertEqual(
+            client.recv(),
+            protocol.make_notification(
+                "set_state",
+                {
+                    "state": "starting",
+                    "progress": 0.5,
+                    "message": "Loading apps…",
+                    "log_file": None,
+                },
+            ),
+        )
+        self.assertEqual(client.recv()["method"], "set_log_file_path")
+        client.send(protocol.make_request(7, "get_state"))
+        self.assertEqual(
+            client.recv()["result"],
+            {
+                "state": "starting",
+                "progress": 0.5,
+                "message": "Loading apps…",
+                "log_file": "/tmp/tk-photoshopcc.log",
+            },
+        )
+
+        self.bridge.set_startup_progress(2, "Clamped")
+        self.assertEqual(client.recv()["params"]["progress"], 1.0)
+        self.bridge.set_ready()
+        ready = {
+            "state": "ready",
+            "progress": None,
+            "message": None,
+            "log_file": "/tmp/tk-photoshopcc.log",
+        }
+        self.assertEqual(client.recv()["params"], ready)
+        self.assertEqual(self.bridge.state, ready)
+
+    def test_get_state_while_main_thread_is_busy(self):
+        # The server thread answers: no Qt events are processed here.
+        client = self.connected_client()
+        self.bridge.set_ready()
+        self.assertEqual(client.recv()["method"], "set_state")
+        client.send(protocol.make_request(8, "get_state"))
+        self.assertEqual(client.recv()["result"]["state"], "ready")
+
     def test_new_connection_replaces_old(self):
         first = self.connected_client()
         second = self.connect()
@@ -655,6 +722,83 @@ class TestLauncherHelpers(unittest.TestCase):
             env[uxp_bridge.ENV_TOKEN],
         )
         self.assertTrue(os.path.isfile(uxp_startup.BOOTSTRAP_SCRIPT))
+        self.assertNotIn(uxp_startup.ENV_STATUS_FILE, env)
+        env = uxp_startup.connection_environment(status_file="/tmp/status.json")
+        self.assertEqual(env[uxp_startup.ENV_STATUS_FILE], "/tmp/status.json")
+
+
+class TestStatusFile(unittest.TestCase):
+    def setUp(self):
+        from tk_framework_adobe_utils.uxp import bootstrap
+        from tk_framework_adobe_utils.uxp import startup
+
+        self.bootstrap = bootstrap
+        self.startup = startup
+        self.folder = tempfile.mkdtemp()
+        self.path = os.path.join(self.folder, "logs", "status.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.folder)
+
+    def read(self):
+        with open(self.path, encoding="utf-8") as status_file:
+            return json.load(status_file)
+
+    def test_write_status(self):
+        self.startup.write_status(
+            self.path, "1234", "starting", progress=0.1, message="Loading…"
+        )
+        self.assertEqual(
+            self.read(),
+            {
+                "port": 1234,
+                "state": "starting",
+                "progress": 0.1,
+                "message": "Loading…",
+                "stack": None,
+                "log_file": None,
+                "process_log": None,
+                "python": None,
+            },
+        )
+        self.startup.write_status(self.path, 1234, "error", stack="Traceback")
+        self.assertEqual(self.read()["state"], "error")
+        self.assertEqual(self.read()["progress"], None)
+        # No temporary files are left behind.
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), ["status.json"])
+
+    def test_no_path_writes_nothing(self):
+        self.startup.write_status("", 1234, "starting")
+        self.startup.write_status(None, 1234, "starting")
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_reporter_keeps_the_launchers_fields(self):
+        self.startup.write_status(
+            self.path, 1234, "starting", process_log="/logs/process.log", python="py"
+        )
+        reporter = self.bootstrap.StatusReporter(self.path, "1234")
+        reporter.report("error", message="Failed", stack="Traceback")
+        status = self.read()
+        self.assertEqual(
+            (status["state"], status["process_log"], status["python"]),
+            ("error", "/logs/process.log", "py"),
+        )
+
+    def test_reporter_ignores_another_launchs_file(self):
+        self.startup.write_status(
+            self.path, 1111, "starting", process_log="/logs/old.log"
+        )
+        reporter = self.bootstrap.StatusReporter(self.path, "2222")
+        reporter.report("stopped")
+        self.assertEqual(self.read()["port"], 2222)
+        self.assertIsNone(self.read()["process_log"])
+
+    def test_reporter_never_raises(self):
+        # A folder where the file should be: writing fails.
+        os.makedirs(self.path)
+        self.bootstrap.StatusReporter(self.path, "1234").report("starting")
+        self.bootstrap.StatusReporter(None, "1234").report("starting")
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), ["status.json"])
 
 
 class TestSettings(unittest.TestCase):

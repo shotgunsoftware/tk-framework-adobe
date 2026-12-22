@@ -19,6 +19,7 @@ const uxpGlobals = {
   console: "readonly",
   document: "readonly",
   module: "writable",
+  navigator: "readonly",
   require: "readonly",
   setTimeout: "readonly",
 };
@@ -46,7 +47,7 @@ module.exports = [
     files: ["test/**/*.js"],
     languageOptions: {
       ecmaVersion: 2022,
-      globals: { global: "writable" },
+      globals: { global: "writable", setImmediate: "readonly" },
     },
   },
 ];

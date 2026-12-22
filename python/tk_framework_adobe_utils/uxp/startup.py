@@ -16,16 +16,25 @@ passes Photoshop the port and token the plugin needs to connect to it. This
 module has no Toolkit or Qt imports so it can run in any launcher.
 """
 
+import json
 import os
 import secrets
 import socket
 import subprocess
 import sys
+import time
 
 #: Environment variables read by the plugin (through ExtendScript ``$.getenv``)
 #: and by the engine. Keep in sync with ``tk_framework_adobe.uxp.bridge``.
 ENV_PORT = "SHOTGUN_ADOBE_UXP_PORT"
 ENV_TOKEN = "SHOTGUN_ADOBE_UXP_TOKEN"
+ENV_STATUS_FILE = "SHOTGUN_ADOBE_UXP_STATUS_FILE"
+
+#: States written to the status file. See ``uxp/PROTOCOL.md``.
+STATUS_STARTING = "starting"
+STATUS_ERROR = "error"
+STATUS_PYSIDE_UNAVAILABLE = "pyside_unavailable"
+STATUS_STOPPED = "stopped"
 
 #: The engine process's entry point, relative to this file.
 BOOTSTRAP_SCRIPT = os.path.join(os.path.dirname(__file__), "bootstrap.py")
@@ -49,18 +58,75 @@ def new_token():
     return secrets.token_hex(16)
 
 
-def connection_environment(port=None, token=None):
+def connection_environment(port=None, token=None, status_file=None):
     """
     Builds the variables Photoshop and the engine both need.
 
     :param int port: The port, or None to pick a free one.
     :param str token: The token, or None to make a new one.
+    :param str status_file: Where the engine process reports its start-up
+        state, for the plugin to read while it can't reach the engine. See
+        :func:`write_status`. None to do without.
     :returns: A dict of environment variables.
     """
-    return {
+    env = {
         ENV_PORT: str(port or find_free_port()),
         ENV_TOKEN: token or new_token(),
     }
+    if status_file:
+        env[ENV_STATUS_FILE] = status_file
+    return env
+
+
+def write_status(path, port, state, **fields):
+    """
+    Replaces the status file, which tells the plugin how the engine process
+    is doing while it can't connect: still starting, failed, or stopped.
+
+    The file is replaced as a whole, so the plugin never reads half of it.
+
+    :param str path: The status file. Nothing is written if it's empty.
+    :param port: The engine's port. The plugin ignores a file written for
+        another port, for example by an earlier launch.
+    :param str state: One of the ``STATUS_*`` states.
+    :param fields: Other fields, for example ``progress``, ``message``,
+        ``stack``, ``log_file``, ``process_log`` and ``python``.
+    :raises OSError: If the file can't be written.
+    """
+    if not path:
+        return
+    status = {
+        "port": int(port) if port else None,
+        "state": state,
+        "progress": None,
+        "message": None,
+        "stack": None,
+        "log_file": None,
+        "process_log": None,
+        "python": None,
+    }
+    status.update(fields)
+
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder)
+    temp_path = "%s.%s.tmp" % (path, os.getpid())
+    with open(temp_path, "w", encoding="utf-8") as status_file:
+        json.dump(status, status_file)
+    try:
+        # On Windows, replacing fails while the plugin has the file open: try
+        # again briefly.
+        for attempt in range(10):
+            try:
+                os.replace(temp_path, path)
+                return
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
 
 def start_engine_process(python_exe, env, log_path, logger):
@@ -75,6 +141,9 @@ def start_engine_process(python_exe, env, log_path, logger):
         useful when it fails before Toolkit logging starts.
     :param logger: A standard Python logger.
     :returns: The ``subprocess.Popen`` object.
+
+    If ``env`` names a status file, it's reset to the starting state before
+    the process starts, so the plugin never reads an earlier launch's state.
     """
     process_env = os.environ.copy()
     process_env.update(env)
@@ -96,6 +165,19 @@ def start_engine_process(python_exe, env, log_path, logger):
     log_folder = os.path.dirname(log_path)
     if log_folder and not os.path.isdir(log_folder):
         os.makedirs(log_folder)
+
+    status_path = env.get(ENV_STATUS_FILE)
+    if status_path:
+        logger.debug("Engine process status goes to %s", status_path)
+        write_status(
+            status_path,
+            env.get(ENV_PORT),
+            STATUS_STARTING,
+            progress=0.05,
+            message="Starting Flow Production Tracking…",
+            process_log=log_path,
+            python=python_exe,
+        )
 
     args = [python_exe, BOOTSTRAP_SCRIPT]
     logger.debug("Starting the engine process: %s", args)
