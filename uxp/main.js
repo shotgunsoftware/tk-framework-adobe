@@ -21,7 +21,12 @@ const uxp = require("uxp");
 const protocol = require("./protocol.js");
 const { getEnvironment } = require("./extendscript.js");
 const { EngineConnection } = require("./connection.js");
-const { createHandlers, registerHandlers } = require("./handlers.js");
+const {
+  SerialQueue,
+  createHandlers,
+  queueSuppression,
+  registerHandlers,
+} = require("./handlers.js");
 const { DocumentWatcher, hostInfo } = require("./photoshop.js");
 
 const MAX_LOG_LINES = 500;
@@ -47,6 +52,9 @@ const documentWatcher = new DocumentWatcher({
     }
   },
 });
+
+// Modal handlers, and document event suppression, run in turn here.
+const modalQueue = new SerialQueue();
 
 // The Connect button only shows when trying again could work.
 function setStatus(state, text, canRetry = false) {
@@ -107,7 +115,9 @@ function onNotification(method, params) {
       logFileElement.textContent = params.path ? `Log file: ${params.path}` : "";
       break;
     case "suppress_document_events":
-      documentWatcher.setSuppressed(Boolean(params.suppressed));
+      queueSuppression(modalQueue, documentWatcher, Boolean(params.suppressed)).catch(
+        (error) => log("error", `Couldn't change document event suppression: ${error.message}`)
+      );
       break;
     default:
       // Context, commands and the rest are shown by later versions of the panel.
@@ -156,7 +166,9 @@ async function connect() {
     }
 
     connection = new EngineConnection({ log, onBusy, onClose, onNotification });
-    registerHandlers(connection, createHandlers({ watcher: documentWatcher }));
+    registerHandlers(connection, createHandlers({ watcher: documentWatcher }), {
+      queue: modalQueue,
+    });
     const reply = await connection.connect(port, token, {
       host: hostInfo(),
       plugin: { version: pluginVersion() },

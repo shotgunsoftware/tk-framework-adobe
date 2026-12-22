@@ -169,11 +169,21 @@ function registerHandlers(connection, handlers, options = {}) {
   }
 }
 
+// Starts or stops suppressing document events in turn with the modal
+// handlers. A handler the engine sent while suppressing still runs suppressed,
+// even if the engine stopped waiting for it and ended suppression first.
+//
+// queue: the SerialQueue given to registerHandlers.
+function queueSuppression(queue, watcher, suppressed) {
+  return queue.run(() => watcher.setSuppressed(suppressed));
+}
+
 module.exports = {
   HandlerError,
   SerialQueue,
   USER_CANCELLED_ERROR,
   createHandlers,
+  queueSuppression,
   registerHandlers,
   toHandlerError,
 };

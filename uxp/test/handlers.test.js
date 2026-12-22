@@ -155,6 +155,32 @@ describe("set_active_document", () => {
     assert.deepEqual(changes, []);
   });
 
+  test("a switch queued while suppressed stays suppressed after suppression ends", async () => {
+    // The engine suppresses, asks for a switch that waits for a modal scope,
+    // stops waiting for it (a timeout), then ends suppression.
+    const queue = new handlers.SerialQueue();
+    const gate = deferred();
+    await setUp({
+      queue,
+      executeAsModal: async (fn) => {
+        await gate.promise;
+        return fn();
+      },
+    });
+    await handlers.queueSuppression(queue, watcher, true);
+    const switching = connection.call("set_active_document", { id: 2 });
+    const resuming = handlers.queueSuppression(queue, watcher, false);
+    // Suppression ends after the switch, not when the engine asked.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(watcher.suppressed, true);
+    gate.resolve();
+    await Promise.all([switching, resuming]);
+    assert.equal(fakes.photoshop.app.activeDocument.id, 2);
+    assert.equal(watcher.suppressed, false);
+    fakes.emit("select", { _target: [{ _ref: "document", _id: 2 }] });
+    assert.deepEqual(changes, []);
+  });
+
   test("fails for a document that isn't open", async () => {
     await assert.rejects(connection.call("set_active_document", { id: 99 }), {
       code: ErrorCode.DOCUMENT_NOT_FOUND,

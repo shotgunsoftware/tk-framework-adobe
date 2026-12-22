@@ -275,5 +275,7 @@ Rules:
   starting point, so a change made while suppressed is never reported, even if
   the host's event arrives late. The engine suppresses document events while it
   changes documents itself (`context_changes_disabled` in tk-photoshopcc).
-  Notifications and replies travel in order on one socket, so the engine's
-  requests in between are all covered.
+  Notifications and replies travel in order on one socket, and the plugin
+  starts and stops suppressing in turn with the modal handlers, so the engine's
+  requests in between are all covered, even one the engine stopped waiting
+  for.
