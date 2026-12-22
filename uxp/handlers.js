@@ -20,8 +20,13 @@
 const { app } = require("photoshop");
 const protocol = require("./protocol.js");
 const photoshop = require("./photoshop.js");
-const { MODAL_STATE_ERROR, PhotoshopBusyError, executeAsModalWithRetry, setEnvironment } =
-  require("./extendscript.js");
+const {
+  MODAL_STATE_ERROR,
+  PhotoshopBusyError,
+  UserCancelledError,
+  executeAsModalWithRetry,
+  setEnvironment,
+} = require("./extendscript.js");
 
 // executeAsModal rejects with this error number when the user cancels from
 // Photoshop's progress bar.
@@ -59,7 +64,7 @@ function toHandlerError(error) {
   if (error instanceof PhotoshopBusyError || (error && error.number === MODAL_STATE_ERROR)) {
     return new HandlerError(protocol.ErrorCode.PHOTOSHOP_BUSY, new PhotoshopBusyError().message);
   }
-  if (error && error.number === USER_CANCELLED_ERROR) {
+  if (error instanceof UserCancelledError || (error && error.number === USER_CANCELLED_ERROR)) {
     return new HandlerError(protocol.ErrorCode.CANCELLED, "The operation was cancelled.");
   }
   return new HandlerError(

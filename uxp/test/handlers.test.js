@@ -257,6 +257,28 @@ describe("errors", () => {
     });
   });
 
+  test("a cancelled script replies cancelled", async () => {
+    await setUp();
+    fakes.photoshop.action.batchPlayResult = [
+      { _obj: "error", result: -128, message: "User cancelled the operation" },
+    ];
+    await assert.rejects(
+      connection.call("set_environment", { variables: { TANK_CONTEXT: "x" } }),
+      { code: ErrorCode.CANCELLED, message: "The operation was cancelled." }
+    );
+  });
+
+  test("a failed script replies internal_error with its message", async () => {
+    await setUp();
+    fakes.photoshop.action.batchPlayResult = [
+      { _obj: "error", result: -1, message: "Something broke." },
+    ];
+    await assert.rejects(
+      connection.call("set_environment", { variables: { TANK_CONTEXT: "x" } }),
+      { code: ErrorCode.INTERNAL_ERROR, message: "ExtendScript failed: Something broke." }
+    );
+  });
+
   test("anything else replies internal_error with its message", () => {
     const error = handlers.toHandlerError(new TypeError("Something broke."));
     assert.equal(error.code, ErrorCode.INTERNAL_ERROR);

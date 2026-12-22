@@ -47,6 +47,8 @@ const photoshop = {
   },
   action: {
     batchPlayCalls: [],
+    // Set to change what batchPlay returns.
+    batchPlayResult: null,
     async addNotificationListener(events, callback) {
       listeners.push({ events, callback });
     },
@@ -58,7 +60,7 @@ const photoshop = {
     },
     async batchPlay(descriptors) {
       this.batchPlayCalls.push(descriptors);
-      return [{ javaScriptMessage: "ok" }];
+      return this.batchPlayResult || [{ javaScriptMessage: "ok" }];
     },
   },
   core: {
@@ -120,6 +122,7 @@ function reset(documents = []) {
   photoshop.app._activeDocument = photoshop.app.documents[0] || null;
   photoshop.app._throwOnActiveDocument = false;
   photoshop.action.batchPlayCalls = [];
+  photoshop.action.batchPlayResult = null;
   photoshop.core.modalCalls = 0;
   photoshop.core.modalErrors = [];
   listeners.length = 0;

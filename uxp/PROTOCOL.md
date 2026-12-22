@@ -188,6 +188,9 @@ added.
 - A cancel from the host's progress bar rejects with "user cancelled" (number
   2); the plugin replies `cancelled`. Long handlers await between steps so
   cancel can take effect.
+- `batchPlay` doesn't throw when a command fails: it returns an error
+  descriptor. The plugin replies `cancelled` if its result is -128 (the user
+  cancelled), and `internal_error` with its message otherwise.
 - Any other failure gets `internal_error` with the failure's message.
 - Handlers never run long synchronous loops: a busy loop blocks every reply and
   timer in the plugin.

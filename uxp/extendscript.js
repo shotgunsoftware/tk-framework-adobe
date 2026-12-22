@@ -31,12 +31,23 @@ const MODAL_STATE_ERROR = 9;
 const MODAL_RETRY_INTERVAL_MS = 500;
 const MODAL_RETRY_MAX_MS = 2000;
 
+// batchPlay doesn't throw when a command fails: it returns an error descriptor
+// instead, with this result when the user cancelled.
+const USER_CANCELLED_RESULT = -128;
+
 class PhotoshopBusyError extends Error {
   constructor() {
     super(
       "Photoshop is busy. Close any open dialog or finish editing text, then try again."
     );
     this.name = "PhotoshopBusyError";
+  }
+}
+
+class UserCancelledError extends Error {
+  constructor() {
+    super("The operation was cancelled.");
+    this.name = "UserCancelledError";
   }
 }
 
@@ -92,6 +103,14 @@ async function runExtendScript(source, options = {}) {
     : await executeAsModalWithRetry(run, "Flow Production Tracking");
 
   const descriptor = Array.isArray(result) ? result[0] : undefined;
+  if (descriptor && descriptor._obj === "error") {
+    if (descriptor.result === USER_CANCELLED_RESULT) {
+      throw new UserCancelledError();
+    }
+    throw new Error(
+      `ExtendScript failed: ${descriptor.message || JSON.stringify(descriptor)}`
+    );
+  }
   if (!descriptor || typeof descriptor.javaScriptMessage !== "string") {
     throw new Error(`ExtendScript returned no result: ${JSON.stringify(result)}`);
   }
@@ -139,6 +158,7 @@ async function setEnvironment(variables, options = {}) {
 module.exports = {
   MODAL_STATE_ERROR,
   PhotoshopBusyError,
+  UserCancelledError,
   executeAsModalWithRetry,
   getEnvironment,
   runExtendScript,
