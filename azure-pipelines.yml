@@ -42,7 +42,8 @@ jobs:
   parameters:
     has_unit_tests: true
 
-# Lints the UXP plugin and builds its .ccx, published as the uxp-plugin artifact.
+# Lints and tests the UXP plugin, and builds its .ccx, published as the
+# uxp-plugin artifact.
 - job: uxp_plugin
   displayName: UXP plugin
   pool:
@@ -64,6 +65,10 @@ jobs:
 
   - bash: npm run lint
     displayName: Lint the plugin
+    workingDirectory: uxp
+
+  - bash: npm test
+    displayName: Test the plugin
     workingDirectory: uxp
 
   - bash: python dev/build_uxp_plugin.py --output-dir "$(Build.ArtifactStagingDirectory)/uxp"

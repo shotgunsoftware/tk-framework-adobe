@@ -35,6 +35,7 @@ const ErrorCode = Object.freeze({
   HANDSHAKE_REQUIRED: 1003,
   PHOTOSHOP_BUSY: 1100,
   CANCELLED: 1101,
+  DOCUMENT_NOT_FOUND: 1200,
 });
 
 const ERROR_NAMES = Object.freeze({
@@ -48,6 +49,7 @@ const ERROR_NAMES = Object.freeze({
   [ErrorCode.HANDSHAKE_REQUIRED]: "handshake_required",
   [ErrorCode.PHOTOSHOP_BUSY]: "photoshop_busy",
   [ErrorCode.CANCELLED]: "cancelled",
+  [ErrorCode.DOCUMENT_NOT_FOUND]: "document_not_found",
 });
 
 // WebSocket close codes the engine uses.

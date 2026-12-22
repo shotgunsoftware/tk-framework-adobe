@@ -31,12 +31,23 @@ const MODAL_STATE_ERROR = 9;
 const MODAL_RETRY_INTERVAL_MS = 500;
 const MODAL_RETRY_MAX_MS = 2000;
 
+// batchPlay doesn't throw when a command fails: it returns an error descriptor
+// instead, with this result when the user cancelled.
+const USER_CANCELLED_RESULT = -128;
+
 class PhotoshopBusyError extends Error {
   constructor() {
     super(
       "Photoshop is busy. Close any open dialog or finish editing text, then try again."
     );
     this.name = "PhotoshopBusyError";
+  }
+}
+
+class UserCancelledError extends Error {
+  constructor() {
+    super("The operation was cancelled.");
+    this.name = "UserCancelledError";
   }
 }
 
@@ -66,29 +77,40 @@ async function executeAsModalWithRetry(fn, commandName) {
 
 // Runs ExtendScript source code and returns the value of its last statement as
 // a string.
-async function runExtendScript(source) {
+//
+// options.inModalScope: the caller is already in a modal scope, for example a
+// handler (see handlers.js). By default the script runs in its own scope.
+async function runExtendScript(source, options = {}) {
   const dataFolder = await fs.getDataFolder();
   const scriptFile = await dataFolder.createFile(SCRIPT_NAME, { overwrite: true });
   await scriptFile.write(source, { format: formats.utf8 });
   const token = fs.createSessionToken(scriptFile);
 
-  const result = await executeAsModalWithRetry(
-    () =>
-      action.batchPlay(
-        [
-          {
-            _obj: "AdobeScriptAutomation Scripts",
-            javaScript: { _kind: "local", _path: token },
-            javaScriptMessage: "undefined",
-            _options: { dialogOptions: "dontDisplay" },
-          },
-        ],
-        {}
-      ),
-    "Flow Production Tracking"
-  );
+  const run = () =>
+    action.batchPlay(
+      [
+        {
+          _obj: "AdobeScriptAutomation Scripts",
+          javaScript: { _kind: "local", _path: token },
+          javaScriptMessage: "undefined",
+          _options: { dialogOptions: "dontDisplay" },
+        },
+      ],
+      {}
+    );
+  const result = options.inModalScope
+    ? await run()
+    : await executeAsModalWithRetry(run, "Flow Production Tracking");
 
   const descriptor = Array.isArray(result) ? result[0] : undefined;
+  if (descriptor && descriptor._obj === "error") {
+    if (descriptor.result === USER_CANCELLED_RESULT) {
+      throw new UserCancelledError();
+    }
+    throw new Error(
+      `ExtendScript failed: ${descriptor.message || JSON.stringify(descriptor)}`
+    );
+  }
   if (!descriptor || typeof descriptor.javaScriptMessage !== "string") {
     throw new Error(`ExtendScript returned no result: ${JSON.stringify(result)}`);
   }
@@ -112,9 +134,34 @@ async function getEnvironment(names) {
   return environment;
 }
 
+// A string literal for ExtendScript source. JSON is close, but ExtendScript
+// (ES3) reads U+2028 and U+2029 as line breaks inside a string.
+function scriptString(value) {
+  return JSON.stringify(String(value))
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+// Sets environment variables in Photoshop's process with ExtendScript's
+// $.setenv. Processes Photoshop starts afterwards inherit them.
+//
+// variables: an object of names and string values.
+async function setEnvironment(variables, options = {}) {
+  const statements = Object.keys(variables).map(
+    (name) => `$.setenv(${scriptString(name)}, ${scriptString(variables[name])});`
+  );
+  if (statements.length) {
+    await runExtendScript(`${statements.join("\n")}\n"ok";`, options);
+  }
+}
+
 module.exports = {
+  MODAL_STATE_ERROR,
   PhotoshopBusyError,
+  UserCancelledError,
   executeAsModalWithRetry,
   getEnvironment,
   runExtendScript,
+  scriptString,
+  setEnvironment,
 };

@@ -40,6 +40,7 @@ EXCLUDED = {
     "package.json",
     "PROTOCOL.md",
     "README.md",
+    "test",
 }
 
 

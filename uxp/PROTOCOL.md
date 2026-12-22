@@ -8,7 +8,9 @@ Implementations:
 
 - Python: `python/tk_framework_adobe/uxp/protocol.py` (messages and handshake),
   `server.py` (transport) and `bridge.py` (engine API).
-- JavaScript: `uxp/protocol.js` (constants), `uxp/connection.js` (transport).
+- JavaScript: `uxp/protocol.js` (constants), `uxp/connection.js` (transport),
+  `uxp/handlers.js` (the handlers and their queue) and `uxp/photoshop.js`
+  (documents and document events).
 
 Keep the three in sync with this document.
 
@@ -126,8 +128,9 @@ that the plugin can show to users, and the error's name in `data.name`.
 | 1001 | `invalid_token` | The handshake's token is wrong. |
 | 1002 | `unsupported_protocol` | No common protocol version. |
 | 1003 | `handshake_required` | The first message wasn't a handshake. |
-| 1100 | `photoshop_busy` | The host is in a modal state. Not sent yet (see Modal scopes and queueing). |
-| 1101 | `cancelled` | The user cancelled the operation. Not sent yet. |
+| 1100 | `photoshop_busy` | The host stayed in a modal state, for example with a dialog open. |
+| 1101 | `cancelled` | The user cancelled the operation from the host's progress bar. |
+| 1200 | `document_not_found` | No open document has the given id. |
 
 Code 1004 (`not_connected`) is used inside the Python bridge for requests that
 fail because the plugin isn't connected. It's never sent.
@@ -173,39 +176,26 @@ added.
 
 ## Modal scopes and queueing
 
-### Current state
-
-- The plugin can answer requests from the engine: `EngineConnection.setHandler`
-  registers a handler for a method, and a request for a method without one gets
-  `method_not_found`. No handlers are registered yet, so the engine doesn't send
-  requests.
-- Requests from the engine aren't queued: each handler runs as soon as its request
-  arrives.
-- `executeAsModalWithRetry` in `uxp/extendscript.js` handles a host in a modal
-  state. With a native dialog open or text being edited, `executeAsModal` throws
-  "host is in a modal state" (number 9) at once. The function retries every 0.5 s
-  for up to 2 s, then throws `PhotoshopBusyError` with the message "Photoshop is
-  busy. Close any open dialog or finish editing text, then try again." The only
-  caller is the environment read at connect, and the panel shows the message.
-- `photoshop_busy` (1100) and `cancelled` (1101) are defined in both
-  implementations but never sent.
-
-### Planned
-
-For when the first request handlers are added:
-
-- The plugin runs engine requests through one queue, one at a time, each handler
-  in a single `executeAsModal` scope. The host doesn't do this for us: one
-  plugin's `executeAsModal` calls run at the same time, interleaving at each
-  `await`. Notifications and read-only requests that don't need a modal scope
-  skip the queue.
-- Handlers use `executeAsModalWithRetry`, and a host that stays in a modal state
-  gets a `photoshop_busy` reply with the message above.
-- A cancel from the host's progress bar rejects with "user cancelled" (number 2);
-  the plugin replies with `cancelled`. Long handlers await between steps so
+- Handlers that change the host are modal. The plugin runs them through one
+  queue, one at a time and in the order they arrived, each in a single
+  `executeAsModal` scope. The host doesn't do this for us: one plugin's
+  `executeAsModal` calls run at the same time, interleaving at each `await`.
+- Read-only handlers and notifications skip the queue.
+- With a native dialog open or text being edited, `executeAsModal` throws
+  "host is in a modal state" (number 9) at once. The plugin retries every 0.5 s
+  for up to 2 s, then replies `photoshop_busy` with the message "Photoshop is
+  busy. Close any open dialog or finish editing text, then try again."
+- A cancel from the host's progress bar rejects with "user cancelled" (number
+  2); the plugin replies `cancelled`. Long handlers await between steps so
   cancel can take effect.
+- `batchPlay` doesn't throw when a command fails: it returns an error
+  descriptor. The plugin replies `cancelled` if its result is -128 (the user
+  cancelled), and `internal_error` with its message otherwise.
+- Any other failure gets `internal_error` with the failure's message.
 - Handlers never run long synchronous loops: a busy loop blocks every reply and
   timer in the plugin.
+- A handler's ExtendScript runs in the handler's modal scope, not in a scope of
+  its own.
 
 ## Methods
 
@@ -215,16 +205,28 @@ For when the first request handlers are added:
 | --- | --- | --- | --- |
 | `handshake` | Request | See above. | Must be the first message. |
 | `log` | Notification | `level`, `message` | Writes a plugin message to the engine's log. Levels: `debug`, `info`, `warn`, `error`. |
+| `active_document_changed` | Notification | `document`, `event` | The active document, or its path, changed. See Documents. |
 
 ### Engine to plugin
 
-All notifications. Payloads other than `log_message` and `set_log_file_path` are
-provisional until the panel shows them.
+Requests, answered by the plugin's handlers:
+
+| Method | Modal | Params | Result |
+| --- | --- | --- | --- |
+| `get_host_info` | No | None | `app` (for example `PHSP`), `name` (for example `Photoshop`) and `version` (for example `27.1.0`). |
+| `get_active_document` | No | None | The active document, or null if none is open. |
+| `list_documents` | No | None | `documents`: every open document, in the host's order. |
+| `set_active_document` | Yes | `id` | Makes the document active and returns it. Errors: `invalid_params` without an integer id, `document_not_found`. |
+| `set_environment` | Yes | `variables`: names and string values | Sets them in the host's environment with ExtendScript `$.setenv`; the result is null. Processes the host starts afterwards inherit them. |
+
+Notifications. Payloads other than `log_message`, `set_log_file_path` and
+`suppress_document_events` are provisional until the panel shows them.
 
 | Method | Params | Description |
 | --- | --- | --- |
 | `log_message` | `level`, `message` | A line for the panel's log. |
 | `set_log_file_path` | `path` | The engine's log file, to point users to. |
+| `suppress_document_events` | `suppressed` | Starts or stops leaving out document changes. See Documents. |
 | `context_about_to_change` | None | The context is about to change. |
 | `set_context_display` | `html` | The context header's HTML. |
 | `set_context_thumbnail` | Object | The context thumbnail. |
@@ -234,3 +236,46 @@ provisional until the panel shows them.
 Notifications the engine sends before the plugin connects are kept (up to 1,000)
 and sent after the handshake. The engine also sends its current state on every
 connection.
+
+## Documents
+
+Documents are identified by the host's document id. Messages carry
+descriptions of documents, never live objects:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | integer | The host's id for the document. |
+| `name` | string | For example `shot_v001.psd`. |
+| `path` | string or null | The file path. Null if the document has never been saved, or is a cloud document. |
+| `saved` | boolean | False if the document has unsaved changes. |
+| `active` | boolean | True for the active document. |
+
+### Document events
+
+Once connected, the plugin listens for the host's `select` (of a document),
+`open`, `close` and `save` events. After each, it reads the active document,
+and if its id or path changed, it sends `active_document_changed`:
+
+| Field | Description |
+| --- | --- |
+| `document` | The active document, or null if none is open. |
+| `event` | What revealed the change, for example `select` or `save`. Informational. |
+
+Rules:
+
+- The document that's active when the plugin connects isn't reported. The
+  engine asks for it.
+- An unsaved active document is reported, with a null path. The engine ignores
+  it, as with CEP.
+- A change made by `set_active_document` is reported like a user's, unless
+  document events are suppressed.
+- Between `suppress_document_events` with `suppressed` true and with
+  `suppressed` false, the plugin keeps track of the active document without
+  reporting it. When suppression ends, the active document becomes the new
+  starting point, so a change made while suppressed is never reported, even if
+  the host's event arrives late. The engine suppresses document events while it
+  changes documents itself (`context_changes_disabled` in tk-photoshopcc).
+  Notifications and replies travel in order on one socket, and the plugin
+  starts and stops suppressing in turn with the modal handlers, so the engine's
+  requests in between are all covered, even one the engine stopped waiting
+  for.
