@@ -96,6 +96,13 @@ class UXPRequestError(UXPError):
         self.name = name
 
 
+class UXPReplyError(UXPError):
+    """
+    The plugin's reply wasn't what the method expects, for example because
+    the plugin and the framework come from different releases.
+    """
+
+
 class UXPMessageEmitter(QtCore.QObject):
     """
     Qt signals emitted in the main thread.
@@ -463,7 +470,9 @@ class UXPBridge(object):
         :returns: The active :class:`Document`, or None if no document is open.
         :raises UXPError: See :meth:`call`.
         """
-        return Document.from_dict(self.call("get_active_document"))
+        return self._document_from_reply(
+            "get_active_document", self.call("get_active_document")
+        )
 
     def get_active_document_path(self):
         """
@@ -484,8 +493,11 @@ class UXPBridge(object):
             one has ``active`` set.
         :raises UXPError: See :meth:`call`.
         """
-        result = self.call("list_documents") or {}
-        return [Document.from_dict(data) for data in result.get("documents", [])]
+        result = self.call("list_documents")
+        documents = result.get("documents") if isinstance(result, dict) else None
+        if not isinstance(documents, list):
+            raise UXPReplyError("Unexpected reply to list_documents: %r" % (result,))
+        return [self._document_from_reply("list_documents", data) for data in documents]
 
     def set_active_document(self, document):
         """
@@ -502,9 +514,23 @@ class UXPBridge(object):
             in a modal state. See :meth:`call` for the others.
         """
         document_id = document.id if isinstance(document, Document) else document
-        return Document.from_dict(
-            self.call("set_active_document", {"id": int(document_id)})
+        return self._document_from_reply(
+            "set_active_document",
+            self.call("set_active_document", {"id": int(document_id)}),
         )
+
+    @staticmethod
+    def _document_from_reply(method, data):
+        """
+        :returns: A :class:`Document`, or None if ``data`` is None.
+        :raises UXPReplyError: If ``data`` isn't a document.
+        """
+        try:
+            return Document.from_dict(data)
+        except ValueError as error:
+            raise UXPReplyError(
+                "Unexpected reply to %s: %s" % (method, error)
+            ) from error
 
     def set_environment(self, variables):
         """

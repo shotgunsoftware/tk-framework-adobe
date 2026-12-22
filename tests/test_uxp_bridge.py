@@ -528,6 +528,20 @@ class TestDocuments(BridgeTestCase):
             self.bridge.set_active_document(9)
         self.assertEqual(context.exception.name, "document_not_found")
 
+    def test_unexpected_replies_raise_uxp_errors(self):
+        client = self.connected_client()
+        calls = (
+            (self.bridge.list_documents, None),
+            (self.bridge.list_documents, {"documents": "nope"}),
+            (self.bridge.list_documents, {"documents": [{"id": "1"}]}),
+            (self.bridge.get_active_document, {"name": "a_v001.psd"}),
+            (lambda: self.bridge.set_active_document(1), []),
+        )
+        for method, reply in calls:
+            self.answer(client, lambda request, reply=reply: reply)
+            with self.assertRaises(uxp_bridge.UXPReplyError):
+                method()
+
     def test_set_environment(self):
         client = self.connected_client()
         requests = self.answer(client, lambda request: None)
