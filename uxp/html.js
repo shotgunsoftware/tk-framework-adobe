@@ -19,8 +19,9 @@
 
 "use strict";
 
-// The CEP panel's link handler, with the URL in quotes.
-const OPEN_EXTERNAL_URL = /open_external_url\(\s*(["'])(.*?)\1\s*\)/;
+// The CEP panel's link handler, with the URL in quotes: the whole handler,
+// so a custom handler that also calls it is reported, not made a link.
+const OPEN_EXTERNAL_URL = /^\s*sg_panel\.Panel\.open_external_url\(\s*(["'])(.*?)\1\s*\)\s*;?\s*$/;
 
 const ELEMENT_NODE = 1;
 

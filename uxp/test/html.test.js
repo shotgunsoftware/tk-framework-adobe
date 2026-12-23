@@ -74,6 +74,22 @@ test("linkUrl reads the CEP panel's handler, or an <a>'s href", () => {
   const [plain] = parse(`<a href="${SITE}/detail/Asset/3">Bunny</a>`).byTag("a");
   assert.equal(linkUrl(plain), `${SITE}/detail/Asset/3`);
 
+  const [spaced] = parse(
+    `<span onclick=" sg_panel.Panel.open_external_url( '${SITE}' ); ">Site</span>`
+  ).byTag("span");
+  assert.equal(linkUrl(spaced), SITE);
+
+  // Only the whole call: custom code around it isn't a link.
+  for (const handler of [
+    `if (false) sg_panel.Panel.open_external_url('${SITE}')`,
+    `sg_panel.Panel.open_external_url('${SITE}'); track()`,
+    `other.open_external_url('${SITE}')`,
+  ]) {
+    const [span] = parse(`<span onclick="${handler}">x</span>`).byTag("span");
+    assert.equal(linkUrl(span), null, handler);
+    assert.deepEqual(prepareLinks(span.parentNode, ACTION), [handler]);
+  }
+
   const [custom] = parse(`<a href="${SITE}" onclick="doSomething()">x</a>`).byTag("a");
   // The handler wins: it's what the link did in the CEP panel.
   assert.equal(linkUrl(custom), null);
