@@ -289,6 +289,33 @@ describe("before the engine listens", () => {
     assert.equal(harness.el("info").textContent, "Loading apps…");
   });
 
+  test("output the engine writes after the timeout shows when it fails", async () => {
+    const harness = setUp();
+    // The first read fails: a later one still shows the output.
+    harness.writeStatus({ state: "starting", progress: 0.25, message: "Starting the engine…" });
+    await harness.controller.start();
+    harness.time = STARTUP_TIMEOUT_MS;
+    await harness.runTimers();
+    assert.equal(harness.view.view, View.ERROR);
+    assert.match(harness.consoleText(), /js \[WARN\] Couldn't read the engine's output/);
+
+    harness.files[PROCESS_LOG] = "[INFO]: Starting\n";
+    await harness.controller.retry();
+    await settle();
+    harness.time += STARTUP_TIMEOUT_MS;
+    await harness.runTimers();
+    assert.equal(harness.view.view, View.ERROR);
+
+    // The engine carries on, then fails.
+    harness.files[PROCESS_LOG] += "[ERROR]: Engine failed\n";
+    harness.writeStatus({ state: "error", message: "Couldn't start", log_file: TOOLKIT_LOG });
+    await harness.runTimers();
+    await settle();
+    const text = harness.consoleText();
+    assert.equal(text.match(/py \[INFO\] Starting/g).length, 1);
+    assert.match(text, /js \[INFO\] More of the engine's output, from \/logs\/tk-photoshopcc-uxp-process\.log:\npy \[ERROR\] Engine failed/);
+  });
+
   test("an engine that was only slow connects after the timeout", async () => {
     const harness = setUp();
     await harness.controller.start();

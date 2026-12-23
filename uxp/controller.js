@@ -93,7 +93,10 @@ class PanelController {
     this._timedOut = false;
     this._logFile = null;
     this._processLog = null;
-    this._outputShown = false;
+    // How much of the engine's output the console shows, and from which file.
+    this._outputPath = null;
+    this._outputShown = 0;
+    this._outputRead = Promise.resolve();
     this._pendingLogs = [];
     this._warnedHandlers = new Set();
   }
@@ -352,13 +355,22 @@ class PanelController {
   }
 
   // Shows the engine process's output in the console, if the panel never
-  // connected: it's then the only place the engine's messages are.
-  async _showEngineOutput() {
+  // connected: it's then the only place the engine's messages are. The
+  // engine can still be running after a timeout, so a later call, such as
+  // for its final status, adds the output written since. Reads run one at a
+  // time.
+  _showEngineOutput() {
+    this._outputRead = this._outputRead
+      .then(() => this._readEngineOutput())
+      .catch((error) => this.log("warn", `Couldn't show the engine's output: ${error.message || error}`));
+    return this._outputRead;
+  }
+
+  async _readEngineOutput() {
     const path = this._processLog;
-    if (this._everConnected || this._outputShown || !path) {
+    if (this._everConnected || !path) {
       return;
     }
-    this._outputShown = true;
     let text;
     try {
       text = await this._deps.readTextFile(path);
@@ -366,8 +378,18 @@ class PanelController {
       this.log("warn", `Couldn't read the engine's output from ${path}: ${error.message}`);
       return;
     }
-    this._console.add(Source.PLUGIN, "info", `The engine's output, from ${path}:`);
-    this._console.addOutput(lastLines(text, MAX_OUTPUT_LINES));
+    // The engine only appends to its output: a different or shorter file
+    // starts again.
+    const more = path === this._outputPath && text.length >= this._outputShown;
+    const added = more ? text.slice(this._outputShown) : text;
+    this._outputPath = path;
+    this._outputShown = text.length;
+    if (!added.trim()) {
+      return;
+    }
+    const heading = more ? "More of the engine's output" : "The engine's output";
+    this._console.add(Source.PLUGIN, "info", `${heading}, from ${path}:`);
+    this._console.addOutput(lastLines(added, MAX_OUTPUT_LINES));
   }
 
   _onClose(code, reason) {
