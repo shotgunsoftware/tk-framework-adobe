@@ -12,13 +12,15 @@
 // context loading, the context, unknown context, critical error, PySide
 // unavailable, and messages about the connection.
 //
-// Everything is built with DOM methods and textContent. UXP never runs inline
-// event handlers, so links and buttons carry a data-action attribute, handled
-// by one delegated click listener (see PanelView.onAction).
+// Everything is built with DOM methods and textContent, except the context
+// display, which is HTML from the engine's context_fields_display hook. UXP
+// never runs inline event handlers, so links and buttons carry a data-action
+// attribute, handled by one delegated click listener (see PanelView.onAction).
 
 "use strict";
 
-const { htmlToText } = require("./html.js");
+const { prepareLinks, webUrl } = require("./html.js");
+const { DEFAULT_THUMBNAIL, thumbnailSource } = require("./thumbnail.js");
 
 const SUPPORT_URL = "https://www.autodesk.com/support";
 const PYSIDE_URL = "https://doc.qt.io/qtforpython-6/";
@@ -56,8 +58,12 @@ function progressPercent(progress) {
 
 class PanelView {
   // doc: the panel's document, with the elements in index.html.
-  constructor(doc) {
+  // readImage(path): resolves with a data URL for a local image, for
+  // thumbnails whose file: URL doesn't load. Without it, they show the
+  // default thumbnail.
+  constructor(doc, { readImage = null } = {}) {
     this._doc = doc;
+    this._readImage = readImage;
     this._panel = doc.getElementById("panel");
     this._banner = doc.getElementById("banner");
     this._header = doc.getElementById("header");
@@ -70,6 +76,11 @@ class PanelView {
     this._busy = false;
     this._placeholder = null;
     this._fileFeedback = null;
+    // The context thumbnail: { path, url } from the engine, kept across
+    // set_context_display, which can come before or after it.
+    this._thumbnail = null;
+    this._thumbnailBox = null;
+    this._fields = null;
   }
 
   // Calls handler(action, element) when a link or button with a
@@ -116,18 +127,38 @@ class PanelView {
 
   showContextLoading() {
     this._reset(View.CONTEXT_LOADING);
-    this._setHeader("Loading context…");
+    this._thumbnail = null;
+    this._buildHeader();
+    this._fields.textContent = "Loading context…";
     this._placeholder = this._text("p", "Loading commands…", "placeholder");
     this._contents.appendChild(this._placeholder);
   }
 
-  // html: the context display from the engine's context_fields_display hook.
+  // html: the context display from the engine's context_fields_display hook,
+  // or the error text when the engine couldn't query the context's fields.
+  // Returns the inline handlers that aren't links, which never run in UXP.
   showContext(html) {
-    if (this.view !== View.CONTEXT_LOADING && this.view !== View.CONTEXT) {
+    if (!this._hasHeader()) {
       this._reset(View.CONTEXT);
+      this._buildHeader();
     }
     this.view = View.CONTEXT;
-    this._setHeader(htmlToText(html));
+    // The engine's HTML, from the local engine the panel authenticated with.
+    // UXP runs neither scripts nor inline handlers in it.
+    this._fields.innerHTML = String(html ?? "");
+    return prepareLinks(this._fields, Action.OPEN_URL);
+  }
+
+  // thumbnail: { thumb_path, url } from the engine. thumb_path is a default
+  // thumbnail or the downloaded one; url opens the context's entity.
+  setThumbnail(thumbnail) {
+    this._thumbnail = {
+      path: (thumbnail && thumbnail.thumb_path) || null,
+      url: webUrl(thumbnail && thumbnail.url),
+    };
+    if (this._hasHeader()) {
+      this._renderThumbnail();
+    }
   }
 
   // The engine sent its commands. Showing them is S4 (SG-45872): for now,
@@ -267,6 +298,8 @@ class PanelView {
   _reset(view) {
     this.view = view;
     this._fileFeedback = null;
+    this._thumbnailBox = null;
+    this._fields = null;
     this._clear(this._banner);
     this._clear(this._header);
     this._clear(this._contents);
@@ -281,9 +314,66 @@ class PanelView {
     this._show(this._banner, true);
   }
 
-  _setHeader(text) {
-    this._header.textContent = text;
+  _hasHeader() {
+    return (
+      (this.view === View.CONTEXT_LOADING || this.view === View.CONTEXT) &&
+      this._fields !== null
+    );
+  }
+
+  // The context header: the thumbnail, and the context's fields beside it.
+  _buildHeader() {
+    this._thumbnailBox = this._element("div", "context-thumbnail");
+    this._fields = this._element("div", "context-fields");
+    this._header.appendChild(this._thumbnailBox);
+    this._header.appendChild(this._fields);
     this._show(this._header, true);
+    this._renderThumbnail();
+  }
+
+  _renderThumbnail() {
+    const thumbnail = this._thumbnail || { path: null, url: null };
+    const image = this._element("img", "context-thumbnail-image");
+    image.setAttribute("alt", "");
+    const source = thumbnailSource(thumbnail.path) || DEFAULT_THUMBNAIL;
+    image.setAttribute("src", source);
+    if (source.startsWith("file:")) {
+      // B3 (SG-45760) showed file: URLs load, but didn't try paths with
+      // spaces or other special characters. If one doesn't load, read the
+      // file into a data URL instead, or show the default thumbnail.
+      // Only once: the data URL or the default could fail too.
+      let failed = false;
+      image.addEventListener("error", () => {
+        if (!failed) {
+          failed = true;
+          this._onThumbnailError(image, thumbnail.path);
+        }
+      });
+    }
+
+    let content = image;
+    if (thumbnail.url) {
+      content = this._element("a");
+      content.setAttribute("href", "#");
+      content.setAttribute("data-action", Action.OPEN_URL);
+      content.setAttribute("data-url", thumbnail.url);
+      content.setAttribute("title", "Open in Flow Production Tracking");
+      content.appendChild(image);
+    }
+    this._clear(this._thumbnailBox);
+    this._thumbnailBox.appendChild(content);
+  }
+
+  _onThumbnailError(image, path) {
+    const fallback = () => image.setAttribute("src", DEFAULT_THUMBNAIL);
+    if (!this._readImage) {
+      fallback();
+      return;
+    }
+    this._readImage(path).then(
+      (dataUrl) => image.setAttribute("src", dataUrl),
+      fallback
+    );
   }
 
   _setInfo(text) {

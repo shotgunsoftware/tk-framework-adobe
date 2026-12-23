@@ -4,9 +4,8 @@ The UXP plugin that connects Photoshop to the Toolkit engine. It replaces the CE
 extension in `cep/` for Photoshop; the CEP extension stays for other engines.
 
 > **Work in progress.** The plugin connects to the engine, shows its start-up,
-> errors and log, and the context follows the active document. The panel
-> shows the context as text only, without its thumbnail, and doesn't run
-> commands yet. Don't use it in production.
+> errors and log, and the context, which follows the active document. The
+> panel doesn't show or run commands yet. Don't use it in production.
 
 Plain JavaScript (CommonJS modules), no bundler:
 
@@ -18,7 +17,8 @@ Plain JavaScript (CommonJS modules), no bundler:
 | `main.js` | Wires the panel together: Photoshop, the connection, the views, the log console, links and the flyout menu. |
 | `controller.js` | The panel's logic: connects, follows the engine's state, and reads the status file while it can't connect. |
 | `views.js` | The panel's states: loading, start-up progress, context, errors and messages. |
-| `html.js` | Converts the engine's HTML to text for the panel. |
+| `html.js` | Prepares the context display's HTML: its links open through the panel. |
+| `thumbnail.js` | The context thumbnail's image source. |
 | `logconsole.js` | The log console, and the parser for the engine process's output. |
 | `status.js` | Reads the engine process's status file. |
 | `connection.js` | WebSocket and JSON-RPC client. |
@@ -26,7 +26,7 @@ Plain JavaScript (CommonJS modules), no bundler:
 | `photoshop.js` | Host info, documents, and the watcher that reports active document changes. |
 | `extendscript.js` | Runs ExtendScript through batchPlay, including `$.getenv` and `$.setenv`. |
 | `protocol.js` | Constants shared with the Python bridge. |
-| `images/` | The logos the panel shows. |
+| `images/` | The logos and default thumbnails the panel shows. |
 | `PROTOCOL.md` | The protocol between the plugin and the engine. |
 | `test/` | Unit tests, run in Node.js with fake `photoshop` and `uxp` modules and a minimal DOM. Not packaged. |
 
@@ -64,7 +64,7 @@ If Photoshop wasn't started by Toolkit, the panel says so and doesn't connect.
 | Loading | The panel has opened and is looking for the engine. |
 | Start-up progress | The engine is starting: from the status file until it listens, then from the engine. |
 | Context loading | The engine has started, or the context is changing. |
-| Context | The engine sent the context. |
+| Context | The engine sent the context: the `context_fields_display` hook's HTML beside the thumbnail. Their links open the entity in the browser. |
 | Integration disabled | The active document has no known context. |
 | Critical error | The engine failed to start (with its traceback), stopped unexpectedly, or didn't start in time (with **Try again**). |
 | PySide unavailable | The engine's Python has no PySide. |
@@ -72,6 +72,18 @@ If Photoshop wasn't started by Toolkit, the panel says so and doesn't connect.
 
 Errors and messages link to the log file and to Autodesk support. Photoshop
 asks once before it opens a link or the log file.
+
+The context header shows the hook's HTML as the CEP panel did, with these
+differences:
+
+- UXP runs no inline event handlers. Links from the engine's `get_panel_link`
+  (an `onclick` that calls `open_external_url`) and plain `<a href="https://...">`
+  links get a `data-action` and open through the panel. Any other inline
+  handler is removed, and the plugin logs a warning naming it.
+- UXP has no `float`, and the rows of the hook's tables are laid out as flex
+  rows.
+- The thumbnail is a `file:` URL to Toolkit's cache. If it doesn't load, the
+  plugin reads the file into a data URL, or shows the default thumbnail.
 
 The log console shows the engine's (`py`) and the plugin's (`js`) messages,
 colored by level. It scrolls to the bottom on an error, and while you're at

@@ -48,11 +48,84 @@ button {
   background-color: rgba(226, 74, 74, 0.75);
 }
 #header {
-  padding: 8px;
-  white-space: pre-line;
-  user-select: text;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  min-height: 100px;
+  padding: 8px 8px 8px 18px;
   background-color: #424242;
   border-bottom: 2px solid #373737;
+}
+
+/* ---- the context header: thumbnail, then the hook's fields. UXP has no
+   float, and table layout isn't documented, so rows are flex rows. */
+
+.context-thumbnail {
+  flex-shrink: 0;
+  max-width: 100%;
+  padding: 0 8px 8px 0;
+}
+.context-thumbnail-image {
+  display: block;
+  max-width: 178px;
+  max-height: 100px;
+}
+/* At least 180px wide: in a narrower panel, the fields wrap under the
+   thumbnail instead of running off the edge. */
+.context-fields {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 0 8px;
+  user-select: text;
+}
+.context-fields table,
+.context-fields tbody {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+.context-fields tr {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+}
+.context-fields td {
+  display: block;
+  min-width: 0;
+  padding: 0 0 2px 0;
+}
+.context-fields a {
+  text-decoration: none;
+}
+.context-fields a:hover {
+  color: #ffffff;
+}
+
+/* Classes for the context_fields_display hook, as in the CEP panel. */
+.sg_label {
+  color: #777777;
+}
+.sg_value {
+  color: #d7d7d7;
+}
+/* Scoped to .context-fields, so the td rule above doesn't reset the padding:
+   UXP has no table cell spacing to put a gap between label and value. */
+.context-fields .sg_label_td {
+  flex-shrink: 0;
+  min-width: 4.5em;
+  padding-right: 6px;
+  text-align: right;
+  color: #777777;
+}
+.context-fields .sg_value_td {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  color: #d7d7d7;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 #contents {
   flex: 1;

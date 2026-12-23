@@ -15,6 +15,7 @@ const js = require("@eslint/js");
 // Globals UXP provides to plugin code.
 const uxpGlobals = {
   WebSocket: "readonly",
+  btoa: "readonly",
   clearTimeout: "readonly",
   console: "readonly",
   document: "readonly",
@@ -47,7 +48,7 @@ module.exports = [
     files: ["test/**/*.js"],
     languageOptions: {
       ecmaVersion: 2022,
-      globals: { global: "writable", setImmediate: "readonly" },
+      globals: { Buffer: "readonly", global: "writable", setImmediate: "readonly" },
     },
   },
 ];

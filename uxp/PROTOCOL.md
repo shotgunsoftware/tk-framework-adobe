@@ -278,8 +278,8 @@ Requests, answered by the plugin's handlers:
 | `set_active_document` | Yes | `id` | Makes the document active and returns it. Errors: `invalid_params` without an integer id, `document_not_found`. |
 | `set_environment` | Yes | `variables`: names and string values | Sets them in the host's environment with ExtendScript `$.setenv`; the result is null. Processes the host starts afterwards inherit them. |
 
-Notifications. The payloads of `set_context_display`, `set_context_thumbnail`
-and `set_commands` are provisional until the panel shows them in full.
+Notifications. The payload of `set_commands` is provisional until the panel
+shows the commands.
 
 | Method | Params | Description |
 | --- | --- | --- |
@@ -288,8 +288,8 @@ and `set_commands` are provisional until the panel shows them in full.
 | `set_log_file_path` | `path` | The engine's log file, to point users to. |
 | `suppress_document_events` | `suppressed` | Starts or stops leaving out document changes. See Documents. |
 | `context_about_to_change` | None | The context is about to change. |
-| `set_context_display` | `html` | The context header's HTML. |
-| `set_context_thumbnail` | Object | The context thumbnail. |
+| `set_context_display` | `html` | The context header's HTML, from the `context_fields_display` hook, or the error text when the engine couldn't query the context. Links use the CEP panel's `onclick` handler, which the plugin turns into its own links. |
+| `set_context_thumbnail` | `thumb_path`, `url` | The context thumbnail: a default thumbnail as a CEP panel path (`../images/default_<type>_thumb_dark.png`) or the downloaded thumbnail's absolute path, and the URL clicking it opens. Comes before or after `set_context_display`. |
 | `set_unknown_context` | None | The active document has no known context. |
 | `set_commands` | Object | The engine's commands, favorites and context menu. |
 

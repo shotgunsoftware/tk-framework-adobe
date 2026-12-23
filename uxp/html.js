@@ -8,57 +8,74 @@
 // agreement to the Flow Production Tracking Toolkit Source Code License. All
 // rights not expressly granted therein are reserved by Autodesk.
 
-// Converts the engine's HTML to text for the panel.
+// Prepares the engine's HTML, from the context_fields_display hook, for the
+// panel.
+//
+// UXP never runs inline event handlers (SG-45760), so links can't open with
+// onclick. The engine's get_panel_link makes links for the CEP panel with
+// onclick='sg_panel.Panel.open_external_url("<url>")'. Here, they and plain
+// <a href="https://..."> links get a data-action attribute and their URL in
+// data-url instead, for the panel's delegated click listener.
 
 "use strict";
 
-const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+// The CEP panel's link handler, with the URL in quotes.
+const OPEN_EXTERNAL_URL = /open_external_url\(\s*(["'])(.*?)\1\s*\)/;
 
-function decodeEntity(match, name) {
-  if (name[0] === "#") {
-    const code =
-      name[1] === "x" || name[1] === "X"
-        ? parseInt(name.slice(2), 16)
-        : parseInt(name.slice(1), 10);
-    return Number.isFinite(code) && code > 0 && code <= 0x10ffff
-      ? String.fromCodePoint(code)
-      : match;
-  }
-  return ENTITIES[name.toLowerCase()] || match;
+const ELEMENT_NODE = 1;
+
+// The URL if text is an http or https URL, or null.
+function webUrl(text) {
+  const url = String(text || "").trim();
+  return /^https?:\/\/[^\s"'<>]+$/i.test(url) ? url : null;
 }
 
-// The text of the context display's HTML: tags are left out, with a line per
-// row or line break and a space between cells. Until S3 (SG-45871) renders
-// the HTML itself, the header shows this text.
-function htmlToText(html) {
-  const source = String(html || "");
-  let text = "";
-  let index = 0;
-  while (index < source.length) {
-    if (source[index] !== "<") {
-      // As in HTML, line breaks in the source are spaces.
-      text += /\s/.test(source[index]) ? " " : source[index];
-      index += 1;
-      continue;
-    }
-    const end = source.indexOf(">", index);
-    if (end < 0) {
-      break;
-    }
-    const tag = source.slice(index + 1, end).trim().toLowerCase();
-    if (/^(br|\/p|\/div|\/tr|\/li|\/h\d)\b/.test(tag)) {
-      text += "\n";
-    } else if (/^\/t[dh]\b/.test(tag)) {
-      text += " ";
-    }
-    index = end + 1;
+// The URL an element links to: from the CEP panel's onclick handler, or from
+// an <a>'s href. Null if there's none.
+function linkUrl(element) {
+  const onclick = element.getAttribute("onclick");
+  if (onclick) {
+    const match = OPEN_EXTERNAL_URL.exec(onclick);
+    return match ? webUrl(match[2]) : null;
   }
-  return text
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, decodeEntity)
-    .split("\n")
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter(Boolean)
-    .join("\n");
+  if (element.tagName === "A") {
+    return webUrl(element.getAttribute("href"));
+  }
+  return null;
 }
 
-module.exports = { htmlToText };
+function* elements(node) {
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType === ELEMENT_NODE) {
+      yield child;
+      yield* elements(child);
+    }
+  }
+}
+
+// Turns the links under root into elements with data-action set to action
+// and their URL in data-url. Inline onclick handlers are removed: they would
+// never run. Returns the handlers that weren't links, for a warning.
+function prepareLinks(root, action) {
+  const unsupported = [];
+  for (const element of elements(root)) {
+    const url = linkUrl(element);
+    const onclick = element.getAttribute("onclick");
+    if (onclick !== null) {
+      element.removeAttribute("onclick");
+      if (!url) {
+        unsupported.push(onclick);
+      }
+    }
+    if (url) {
+      element.setAttribute("data-action", action);
+      element.setAttribute("data-url", url);
+      if (element.tagName === "A") {
+        element.setAttribute("href", "#");
+      }
+    }
+  }
+  return unsupported;
+}
+
+module.exports = { linkUrl, prepareLinks, webUrl };

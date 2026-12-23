@@ -95,6 +95,7 @@ class PanelController {
     this._processLog = null;
     this._outputShown = false;
     this._pendingLogs = [];
+    this._warnedHandlers = new Set();
   }
 
   // The log file to point users to: Toolkit's, or the engine process's
@@ -421,7 +422,10 @@ class PanelController {
         this._view.showContextLoading();
         break;
       case "set_context_display":
-        this._view.showContext(params.html);
+        this._warnUnsupportedHandlers(this._view.showContext(params.html));
+        break;
+      case "set_context_thumbnail":
+        this._view.setThumbnail(params);
         break;
       case "set_unknown_context":
         this._view.showUnknownContext();
@@ -435,8 +439,23 @@ class PanelController {
         );
         break;
       default:
-        // The thumbnail is shown by a later version of the panel (S3).
         this._deps.devConsole.log(`[Flow Production Tracking] Not handled yet: ${method}`);
+    }
+  }
+
+  // A customized context_fields_display hook can return inline handlers that
+  // ran in the CEP panel. Warns once about each.
+  _warnUnsupportedHandlers(handlers) {
+    for (const handler of handlers || []) {
+      if (this._warnedHandlers.has(handler)) {
+        continue;
+      }
+      this._warnedHandlers.add(handler);
+      this.log(
+        "warn",
+        `The context display has an inline handler, which doesn't run in the UXP panel: ${handler}. ` +
+          "Make links with the engine's get_panel_link instead."
+      );
     }
   }
 

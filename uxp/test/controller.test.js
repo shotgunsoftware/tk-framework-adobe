@@ -348,6 +348,32 @@ describe("connected", () => {
     assert.equal(harness.view.view, View.UNKNOWN_CONTEXT);
   });
 
+  test("shows the context's thumbnail, and warns once about inline handlers", async () => {
+    const harness = setUp();
+    harness.engineState = { state: "ready", log_file: TOOLKIT_LOG };
+    await startConnected(harness);
+    const connection = harness.connection();
+    connection.push("set_context_thumbnail", {
+      thumb_path: "../images/default_Asset_thumb_dark.png",
+      url: "https://example.shotgrid.autodesk.com/detail/Asset/3",
+    });
+    const html = "<span onclick='custom()'>Bunny</span>";
+    connection.push("set_context_display", { html });
+    const [image] = harness.el("header").byClass("context-thumbnail-image");
+    assert.equal(image.getAttribute("src"), "images/default_Asset_thumb_dark.png");
+    assert.equal(
+      image.parentNode.getAttribute("data-url"),
+      "https://example.shotgrid.autodesk.com/detail/Asset/3"
+    );
+
+    connection.push("context_about_to_change");
+    connection.push("set_context_display", { html });
+    const warnings = harness.logConsole.lines.filter((line) => line.level === "warn");
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0].message, /inline handler, which doesn't run in the UXP panel: custom\(\)/);
+    assert.match(warnings[0].message, /get_panel_link/);
+  });
+
   test("an engine that has started shows the context loading", async () => {
     const harness = setUp();
     harness.engineState = { state: "ready", log_file: TOOLKIT_LOG };

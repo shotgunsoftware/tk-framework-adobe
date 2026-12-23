@@ -87,7 +87,7 @@ const uxp = {
   versions: { plugin: "0.2.0" },
   entrypoints: { setup() {} },
   storage: {
-    formats: { utf8: "utf8" },
+    formats: { utf8: "utf8", binary: "binary" },
     localFileSystem: {
       async getDataFolder() {
         return {
@@ -104,17 +104,27 @@ const uxp = {
       createSessionToken(file) {
         return `token-for-${file.name}`;
       },
-      // Reads files from `files`, keyed by path, for "file:" URLs.
+      // Reads files from `files`, keyed by path, for "file:" URLs: text as
+      // utf8, and bytes (a Uint8Array) as binary, which UXP returns as an
+      // ArrayBuffer.
       async getEntryWithUrl(url) {
         urlsRead.push(url);
         const path = url.replace(/^file:/, "");
         if (!(path in files)) {
           throw new Error(`Could not find an entry of ${url}`);
         }
+        const content = files[path];
         return {
           async read(options) {
+            if (content instanceof Uint8Array) {
+              assert.equal(options.format, "binary");
+              return content.buffer.slice(
+                content.byteOffset,
+                content.byteOffset + content.byteLength
+              );
+            }
             assert.equal(options.format, "utf8");
-            return files[path];
+            return content;
           },
         };
       },

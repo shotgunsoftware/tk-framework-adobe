@@ -22,22 +22,39 @@ const {
   progressPercent,
 } = require("../views.js");
 
+const SITE = "https://example.shotgrid.autodesk.com";
+const SHOT_URL = `${SITE}/detail/Shot/1`;
+
+// As tk-photoshopcc's default context_fields_display hook returns it, with a
+// customized cell whose inline handler can't run in UXP.
 const SHOT_HTML = `
   <table>
     <tr>
       <td class='sg_label_td'>Shot:</td>
-      <td class='sg_value_td'><a href='#' onclick='x()'>sh010</a></td>
+      <td class='sg_value_td'>
+        <a href='#' class='sg_value_link'
+           onclick='sg_panel.Panel.open_external_url("${SHOT_URL}")'>sh010</a>
+      </td>
     </tr>
     <tr>
       <td class='sg_label_td'>Sequence:</td>
-      <td class='sg_value_td'>Tom &amp; Jerry&#39;s &lt;seq&gt;</td>
+      <td class='sg_value_td' onclick='x()'>Tom &amp; Jerry&#39;s &lt;seq&gt;</td>
     </tr>
   </table>`;
 
-function newView() {
+function newView(options) {
   const doc = panelDocument();
-  return { doc, view: new PanelView(doc), el: (id) => doc.getElementById(id) };
+  return { doc, view: new PanelView(doc, options), el: (id) => doc.getElementById(id) };
 }
+
+// The header's thumbnail image, and the link around it if there's one.
+function thumbnail(el) {
+  const [image] = el("header").byClass("context-thumbnail-image");
+  const link = image.parentNode.tagName === "A" ? image.parentNode : null;
+  return { image, src: image.getAttribute("src"), url: link && link.getAttribute("data-url") };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("progressPercent", () => {
   assert.equal(progressPercent(0.25), 25);
@@ -78,17 +95,110 @@ describe("PanelView", () => {
     view.showProgress(0.9, "Almost");
     view.showContextLoading();
     assert.equal(view.view, View.CONTEXT_LOADING);
-    assert.equal(el("header").textContent, "Loading context…");
+    assert.ok(el("header").visible);
+    assert.equal(el("header").byClass("context-fields")[0].textContent, "Loading context…");
+    assert.deepEqual(thumbnail(el), {
+      image: thumbnail(el).image,
+      src: "images/default_Site_thumb_dark.png",
+      url: null,
+    });
     assert.equal(el("contents").textContent, "Loading commands…");
     assert.ok(!el("progress").visible);
     assert.ok(!el("info").visible);
 
-    view.showContext(SHOT_HTML);
+    assert.deepEqual(view.showContext(SHOT_HTML), ["x()"]);
     assert.equal(view.view, View.CONTEXT);
-    assert.equal(el("header").textContent, "Shot: sh010\nSequence: Tom & Jerry's <seq>");
+    const fields = el("header").byClass("context-fields")[0];
+    assert.equal(fields.byClass("sg_label_td").length, 2);
+    assert.match(fields.textContent, /Tom & Jerry's <seq>/);
+    const [link] = fields.byTag("a");
+    assert.equal(link.textContent, "sh010");
+    assert.equal(link.getAttribute("data-action"), Action.OPEN_URL);
+    assert.equal(link.getAttribute("data-url"), SHOT_URL);
+    assert.equal(fields.byClass("sg_value_td")[1].getAttribute("onclick"), null);
     assert.equal(el("contents").textContent, "Loading commands…");
     view.commandsReceived();
     assert.equal(el("contents").textContent, "");
+  });
+
+  test("the context's thumbnail, before or after its fields", () => {
+    const { view, el } = newView();
+    view.showContextLoading();
+    // The engine sends default thumbnails before the fields.
+    view.setThumbnail({ thumb_path: "../images/default_Shot_thumb_dark.png", url: SHOT_URL });
+    assert.equal(thumbnail(el).src, "images/default_Shot_thumb_dark.png");
+    view.showContext(SHOT_HTML);
+    assert.equal(thumbnail(el).src, "images/default_Shot_thumb_dark.png");
+    assert.equal(thumbnail(el).url, SHOT_URL);
+
+    // And a downloaded thumbnail after them.
+    view.setThumbnail({ thumb_path: "/cache/thumbs/sh010.jpg", url: SHOT_URL, image: null });
+    assert.equal(thumbnail(el).src, "file:///cache/thumbs/sh010.jpg");
+    assert.equal(thumbnail(el).url, SHOT_URL);
+    assert.equal(el("header").byClass("context-thumbnail-image").length, 1);
+
+    // A new context starts from the default again.
+    view.showContextLoading();
+    assert.deepEqual(
+      [thumbnail(el).src, thumbnail(el).url],
+      ["images/default_Site_thumb_dark.png", null]
+    );
+  });
+
+  test("a thumbnail without a web URL isn't a link", () => {
+    const { view, el } = newView();
+    view.showContextLoading();
+    view.setThumbnail({ thumb_path: "../images/default_Site_thumb_dark.png", url: "javascript:x()" });
+    assert.equal(thumbnail(el).url, null);
+  });
+
+  test("a thumbnail set outside the context shows with it", () => {
+    const { view, el } = newView();
+    view.showLoading();
+    view.setThumbnail({ thumb_path: "../images/default_Task_thumb_dark.png", url: SITE });
+    assert.equal(el("header").byClass("context-thumbnail-image").length, 0);
+    view.showContext("<p>Task</p>");
+    assert.deepEqual([thumbnail(el).src, thumbnail(el).url], ["images/default_Task_thumb_dark.png", SITE]);
+  });
+
+  test("a file: thumbnail that doesn't load is read into a data URL", async () => {
+    const read = [];
+    const { view, el } = newView({
+      readImage: async (path) => {
+        read.push(path);
+        return "data:image/jpeg;base64,AAAA";
+      },
+    });
+    view.showContextLoading();
+    view.setThumbnail({ thumb_path: "C:\\Users\\Jo Artist\\sh010.jpg", url: SHOT_URL });
+    const { image } = thumbnail(el);
+    image.dispatch("error");
+    await settle();
+    assert.deepEqual(read, ["C:\\Users\\Jo Artist\\sh010.jpg"]);
+    assert.equal(image.getAttribute("src"), "data:image/jpeg;base64,AAAA");
+    // Only once, if the data URL doesn't load either.
+    image.dispatch("error");
+    await settle();
+    assert.equal(read.length, 1);
+  });
+
+  test("a file: thumbnail that can't be read shows the default", async () => {
+    const { view, el } = newView({
+      readImage: async () => {
+        throw new Error("Could not find an entry");
+      },
+    });
+    view.showContextLoading();
+    view.setThumbnail({ thumb_path: "/cache/missing.jpg", url: SHOT_URL });
+    thumbnail(el).image.dispatch("error");
+    await settle();
+    assert.equal(thumbnail(el).src, "images/default_Site_thumb_dark.png");
+
+    const plain = newView();
+    plain.view.showContextLoading();
+    plain.view.setThumbnail({ thumb_path: "/cache/missing.jpg" });
+    thumbnail(plain.el).image.dispatch("error");
+    assert.equal(thumbnail(plain.el).src, "images/default_Site_thumb_dark.png");
   });
 
   test("unknown context", () => {
@@ -214,5 +324,20 @@ describe("PanelView", () => {
     el("contents").byClass("error-message")[0].click();
     doc.body.click();
     assert.equal(actions.length, 1);
+  });
+
+  test("the context's links and thumbnail open their URL", () => {
+    const { view, el } = newView();
+    const urls = [];
+    view.onAction((action, element) => urls.push([action, element.getAttribute("data-url")]));
+    view.showContextLoading();
+    view.showContext(SHOT_HTML);
+    view.setThumbnail({ thumb_path: "../images/default_Shot_thumb_dark.png", url: SHOT_URL });
+    el("header").byTag("a").find((link) => link.textContent === "sh010").click();
+    thumbnail(el).image.click();
+    assert.deepEqual(urls, [
+      [Action.OPEN_URL, SHOT_URL],
+      [Action.OPEN_URL, SHOT_URL],
+    ]);
   });
 });

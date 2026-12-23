@@ -13,23 +13,118 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { htmlToText } = require("../html.js");
+const { FakeDocument } = require("./dom.js");
+const { linkUrl, prepareLinks, webUrl } = require("../html.js");
 
+const SITE = "https://example.shotgrid.autodesk.com";
+
+// A link as the engine's get_panel_link makes it.
+function panelLink(url, text) {
+  return `
+    <a
+      href='#'
+      class='sg_value_link'
+      onclick='sg_panel.Panel.open_external_url("${url}")'
+    >${text}</a>`;
+}
+
+// What tk-photoshopcc's default context_fields_display hook returns for a
+// Shot in a Sequence.
 const SHOT_HTML = `
   <table>
     <tr>
       <td class='sg_label_td'>Shot:</td>
-      <td class='sg_value_td'><a href='#' onclick='x()'>sh010</a></td>
+      <td class='sg_value_td'>
+        ${panelLink(`${SITE}/detail/Shot/1`, "sh010")}&nbsp;<span class='sg_label'>(${panelLink(`${SITE}/detail/Sequence/2`, "seq01")})</span>
+      </td>
     </tr>
     <tr>
-      <td class='sg_label_td'>Sequence:</td>
-      <td class='sg_value_td'>Tom &amp; Jerry&#39;s &lt;seq&gt;</td>
+      <td class='sg_label_td'>Status:</td>
+      <td class='sg_value_td'>In Progress</td>
     </tr>
   </table>`;
 
-test("htmlToText keeps the context's text, a line per row", () => {
-  assert.equal(htmlToText(SHOT_HTML), "Shot: sh010\nSequence: Tom & Jerry's <seq>");
-  assert.equal(htmlToText("Site:<br>demo"), "Site:\ndemo");
-  assert.equal(htmlToText("unclosed <b"), "unclosed");
-  assert.equal(htmlToText(null), "");
+function parse(html) {
+  const root = new FakeDocument().createElement("div");
+  root.innerHTML = html;
+  return root;
+}
+
+const ACTION = "open-url";
+
+test("webUrl accepts http and https URLs only", () => {
+  assert.equal(webUrl(` ${SITE}/detail/Shot/1 `), `${SITE}/detail/Shot/1`);
+  assert.equal(webUrl("http://localhost:8000"), "http://localhost:8000");
+  assert.equal(webUrl("javascript:alert(1)"), null);
+  assert.equal(webUrl("file:///etc/hosts"), null);
+  assert.equal(webUrl("#"), null);
+  assert.equal(webUrl(`${SITE}/a b`), null);
+  assert.equal(webUrl(null), null);
+});
+
+test("linkUrl reads the CEP panel's handler, or an <a>'s href", () => {
+  const [link] = parse(panelLink(`${SITE}/detail/Shot/1`, "sh010")).byTag("a");
+  assert.equal(linkUrl(link), `${SITE}/detail/Shot/1`);
+
+  const [single] = parse(
+    `<span onclick="sg_panel.Panel.open_external_url('${SITE}')">Site</span>`
+  ).byTag("span");
+  assert.equal(linkUrl(single), SITE);
+
+  const [plain] = parse(`<a href="${SITE}/detail/Asset/3">Bunny</a>`).byTag("a");
+  assert.equal(linkUrl(plain), `${SITE}/detail/Asset/3`);
+
+  const [custom] = parse(`<a href="${SITE}" onclick="doSomething()">x</a>`).byTag("a");
+  // The handler wins: it's what the link did in the CEP panel.
+  assert.equal(linkUrl(custom), null);
+  assert.equal(linkUrl(parse("<a href='#'>x</a>").byTag("a")[0]), null);
+});
+
+test("prepareLinks turns the hook's links into data-action links", () => {
+  const root = parse(SHOT_HTML);
+  assert.deepEqual(prepareLinks(root, ACTION), []);
+
+  const links = root.byTag("a");
+  assert.equal(links.length, 2);
+  assert.deepEqual(
+    links.map((link) => [link.textContent, link.getAttribute("data-url")]),
+    [
+      ["sh010", `${SITE}/detail/Shot/1`],
+      ["seq01", `${SITE}/detail/Sequence/2`],
+    ]
+  );
+  for (const link of links) {
+    assert.equal(link.getAttribute("data-action"), ACTION);
+    assert.equal(link.getAttribute("href"), "#");
+    assert.equal(link.getAttribute("onclick"), null);
+    assert.equal(link.getAttribute("class"), "sg_value_link");
+  }
+  assert.match(root.textContent, /sh010\u00a0\(\s*seq01\)/);
+});
+
+test("prepareLinks reports handlers that aren't links, and removes them", () => {
+  const root = parse(`
+    <a href="${SITE}">Site</a>
+    <span onclick="customAction(42)">Custom</span>
+    <a href="javascript:void(0)">Script</a>`);
+  assert.deepEqual(prepareLinks(root, ACTION), ["customAction(42)"]);
+
+  const [site, script] = root.byTag("a");
+  assert.equal(site.getAttribute("data-url"), SITE);
+  assert.equal(site.getAttribute("href"), "#");
+  assert.equal(script.getAttribute("data-action"), null);
+  const [custom] = root.byTag("span");
+  assert.equal(custom.getAttribute("onclick"), null);
+  assert.equal(custom.getAttribute("data-action"), null);
+});
+
+test("prepareLinks leaves text without links alone", () => {
+  const root = parse(
+    "There was an error retrieving fields for this context. Please see the logs."
+  );
+  assert.deepEqual(prepareLinks(root, ACTION), []);
+  assert.equal(
+    root.textContent,
+    "There was an error retrieving fields for this context. Please see the logs."
+  );
 });
