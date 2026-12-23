@@ -13,7 +13,8 @@ Plain JavaScript (CommonJS modules), no bundler:
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | Plugin id, version, host and permissions. |
-| `index.html` | The panel's markup and styles. |
+| `index.html` | The panel's markup. |
+| `css/style.css` | The panel's styles. |
 | `main.js` | Wires the panel together: Photoshop, the connection, the views, the log console, links and the flyout menu. |
 | `controller.js` | The panel's logic: connects, follows the engine's state, and reads the status file while it can't connect. |
 | `views.js` | The panel's states: loading, start-up progress, context, errors and messages. |
