@@ -30,11 +30,23 @@ ENV_PORT = "SHOTGUN_ADOBE_UXP_PORT"
 ENV_TOKEN = "SHOTGUN_ADOBE_UXP_TOKEN"
 ENV_STATUS_FILE = "SHOTGUN_ADOBE_UXP_STATUS_FILE"
 
-#: States written to the status file. See ``uxp/PROTOCOL.md``.
-STATUS_STARTING = "starting"
-STATUS_ERROR = "error"
-STATUS_PYSIDE_UNAVAILABLE = "pyside_unavailable"
-STATUS_STOPPED = "stopped"
+
+class StatusState(object):
+    """
+    The engine process's states, as written to the status file. See
+    ``uxp/PROTOCOL.md``.
+    """
+
+    #: The engine is starting: ``progress`` and ``message`` say how far.
+    STARTING = "starting"
+    #: The engine couldn't start: ``message``, ``stack`` and ``log_file``
+    #: say why.
+    ERROR = "error"
+    #: PySide isn't installed for ``python``.
+    PYSIDE_UNAVAILABLE = "pyside_unavailable"
+    #: The engine stopped.
+    STOPPED = "stopped"
+
 
 #: The engine process's entry point, relative to this file.
 BOOTSTRAP_SCRIPT = os.path.join(os.path.dirname(__file__), "bootstrap.py")
@@ -88,7 +100,7 @@ def write_status(path, port, state, **fields):
     :param str path: The status file. Nothing is written if it's empty.
     :param port: The engine's port. The plugin ignores a file written for
         another port, for example by an earlier launch.
-    :param str state: One of the ``STATUS_*`` states.
+    :param str state: One of the :class:`StatusState` states.
     :param fields: Other fields, for example ``progress``, ``message``,
         ``stack``, ``log_file``, ``process_log`` and ``python``.
     :raises OSError: If the file can't be written.
@@ -172,7 +184,7 @@ def start_engine_process(python_exe, env, log_path, logger):
         write_status(
             status_path,
             env.get(ENV_PORT),
-            STATUS_STARTING,
+            StatusState.STARTING,
             progress=0.05,
             message="Starting Flow Production Tracking…",
             process_log=log_path,

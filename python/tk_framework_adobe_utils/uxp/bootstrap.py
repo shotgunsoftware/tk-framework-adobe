@@ -109,7 +109,9 @@ def log_to_toolkit_file(message):
 
 
 def bootstrap(status):
-    status.report(uxp_startup.STATUS_STARTING, progress=0.1, message="Loading Toolkit…")
+    status.report(
+        uxp_startup.StatusState.STARTING, progress=0.1, message="Loading Toolkit…"
+    )
 
     import sgtk
     from tank.util.qt_importer import QtImporter
@@ -121,7 +123,7 @@ def bootstrap(status):
         sys.stdout.write("[ERROR]: PySide isn't available.\n")
         sys.stdout.flush()
         status.report(
-            uxp_startup.STATUS_PYSIDE_UNAVAILABLE,
+            uxp_startup.StatusState.PYSIDE_UNAVAILABLE,
             message="PySide isn't available.",
             python=sys.executable,
             log_file=toolkit_log_file(),
@@ -138,7 +140,7 @@ def bootstrap(status):
     # From here on, the engine reports its progress to the plugin once it's
     # listening.
     status.report(
-        uxp_startup.STATUS_STARTING, progress=0.25, message="Starting the engine…"
+        uxp_startup.StatusState.STARTING, progress=0.25, message="Starting the engine…"
     )
     tk_framework_adobe.toolkit_classic_bootstrap()
 
@@ -162,7 +164,7 @@ def bootstrap(status):
     engine.logger.debug("Shutting down engine")
     engine.destroy_engine()
     status.report(
-        uxp_startup.STATUS_STOPPED,
+        uxp_startup.StatusState.STOPPED,
         message="Flow Production Tracking stopped.",
         log_file=toolkit_log_file(),
     )
@@ -191,7 +193,7 @@ def main():
         except Exception:
             pass
         status.report(
-            uxp_startup.STATUS_ERROR,
+            uxp_startup.StatusState.ERROR,
             message="Flow Production Tracking couldn't start: %s"
             % (str(error).strip() or type(error).__name__),
             stack=stack,
