@@ -115,6 +115,7 @@ class UXPServerWorker(QtCore.QObject):
         ping_timeout=30.0,
         logger=None,
         network_debug=False,
+        request_handler=None,
     ):
         """
         :param int port: Port to listen on, on the loopback interface.
@@ -132,6 +133,10 @@ class UXPServerWorker(QtCore.QObject):
         :param float ping_interval: Seconds between WebSocket ping frames.
         :param float ping_timeout: Seconds without a pong before the plugin is
             considered gone.
+        :param callable request_handler: Called in the server thread with the
+            method and params of each request from the plugin. Returns the
+            result, or raises :class:`~protocol.ProtocolError`. Must be
+            thread-safe. Without it, every request gets ``method_not_found``.
         """
         super().__init__()
         self._port = port
@@ -140,6 +145,7 @@ class UXPServerWorker(QtCore.QObject):
         self._open_handler = open_handler
         self._response_handler = response_handler
         self._close_handler = close_handler
+        self._request_handler = request_handler
         self._ping_interval = ping_interval
         self._ping_timeout = ping_timeout
         self._logger = logger or logging.getLogger(__name__)
@@ -364,16 +370,35 @@ class UXPServerWorker(QtCore.QObject):
             self._log_network("Received notification %s" % message["method"])
             self.notification_received.emit(message["method"], message.get("params"))
         else:
-            # The engine doesn't handle any requests from the plugin yet.
-            self._client.sendTextMessage(
-                protocol.encode(
-                    protocol.make_error(
-                        message["id"],
-                        protocol.ErrorCode.METHOD_NOT_FOUND,
-                        "Unknown method: %s" % message["method"],
-                    )
+            self._handle_request(message)
+
+    def _handle_request(self, message):
+        """
+        Answers a request from the plugin in this thread, so that it's
+        answered even while the engine's main thread is busy, for example
+        loading apps.
+        """
+        self._log_network("Received request %s" % message["method"])
+        try:
+            if self._request_handler is None:
+                raise protocol.ProtocolError(
+                    protocol.ErrorCode.METHOD_NOT_FOUND,
+                    "Unknown method: %s" % message["method"],
                 )
+            reply = protocol.make_result(
+                message["id"],
+                self._request_handler(message["method"], message.get("params")),
             )
+        except protocol.ProtocolError as error:
+            reply = protocol.make_error(message["id"], error.code, error.message)
+        except Exception as error:
+            self._logger.exception(
+                "Couldn't answer the UXP plugin's %s request.", message["method"]
+            )
+            reply = protocol.make_error(
+                message["id"], protocol.ErrorCode.INTERNAL_ERROR, str(error)
+            )
+        self._client.sendTextMessage(protocol.encode(reply))
 
     def _reject(self, socket, error, close_code):
         socket.sendTextMessage(protocol.encode(error.to_message()))

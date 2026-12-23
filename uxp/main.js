@@ -8,9 +8,8 @@
 // agreement to the Flow Production Tracking Toolkit Source Code License. All
 // rights not expressly granted therein are reserved by Autodesk.
 
-// The Flow Production Tracking panel: connects to the engine the launcher
-// started, shows the connection status and the engine's log messages, answers
-// the engine's requests and tells it when the active document changes.
+// The Flow Production Tracking panel: wires the panel's logic (controller.js)
+// to Photoshop, the connection, the views and the log console.
 //
 // The plugin loads when its panel first opens. A panel left open when Photoshop
 // quit reopens, and connects, at the next start-up.
@@ -21,205 +20,199 @@ const uxp = require("uxp");
 const protocol = require("./protocol.js");
 const { getEnvironment } = require("./extendscript.js");
 const { EngineConnection } = require("./connection.js");
+const { PanelController } = require("./controller.js");
 const {
   SerialQueue,
   createHandlers,
   queueSuppression,
   registerHandlers,
 } = require("./handlers.js");
+const { LogConsole } = require("./logconsole.js");
 const { DocumentWatcher, hostInfo } = require("./photoshop.js");
+const { readStatus, readTextFile } = require("./status.js");
+const { Action, PanelView } = require("./views.js");
 
-const MAX_LOG_LINES = 500;
+const CONSOLE_MENU_ID = "console";
 
-const statusElement = document.getElementById("status");
-const connectButton = document.getElementById("connect");
-const logElement = document.getElementById("log");
-const logFileElement = document.getElementById("log-file");
+const view = new PanelView(document);
+const logConsole = new LogConsole({
+  element: document.getElementById("console-log"),
+  doc: document,
+});
+const copyFeedback = document.getElementById("console-feedback");
 
+// Modal handlers, and document event suppression, run in turn here.
+const modalQueue = new SerialQueue();
+
+// The connection the controller made last.
 let connection = null;
-let connecting = false;
-let connected = false;
-// Set once a connection that worked has closed. The engine quits when the
-// panel disconnects, so connecting again can't work until Photoshop is
-// launched again.
-let ended = false;
+
+function log(level, message) {
+  controller.log(level, message);
+}
 
 const documentWatcher = new DocumentWatcher({
   log,
   onChange(doc, event) {
-    if (connection && connected) {
+    if (controller.connected) {
       connection.notify("active_document_changed", { document: doc, event });
     }
   },
 });
 
-// Modal handlers, and document event suppression, run in turn here.
-const modalQueue = new SerialQueue();
-
-// The Connect button only shows when trying again could work.
-function setStatus(state, text, canRetry = false) {
-  statusElement.textContent = text;
-  statusElement.setAttribute("data-state", state);
-  connectButton.hidden = !canRetry;
-}
-
-function addLogLine(level, message) {
-  const line = document.createElement("div");
-  line.className = `log-line log-${level}`;
-  line.textContent = message;
-  logElement.appendChild(line);
-  while (logElement.childNodes.length > MAX_LOG_LINES) {
-    logElement.removeChild(logElement.firstChild);
-  }
-  logElement.scrollTop = logElement.scrollHeight;
-}
-
-// Logs to the UXP developer console, and to the engine's log when connected.
-function log(level, message) {
-  const method = { debug: "log", info: "log", warn: "warn", error: "error" }[level] || "log";
-  console[method](`[Flow Production Tracking] ${message}`);
-  if (connection && connected) {
-    connection.notify("log", { level, message });
-  }
-}
-
 function pluginVersion() {
   return (uxp.versions && uxp.versions.plugin) || "unknown";
 }
 
-// Ends text with exactly one full stop.
-function sentence(text) {
-  return `${String(text).trim().replace(/\.+$/, "")}.`;
-}
-
-function closeMessage(code, reason) {
-  switch (code) {
-    case protocol.CloseCode.INVALID_TOKEN:
-      return "Flow Production Tracking rejected this panel's connection. Quit Photoshop and launch it again from Flow Production Tracking.";
-    case protocol.CloseCode.UNSUPPORTED_PROTOCOL:
-      return "This panel doesn't match the Flow Production Tracking version in use. Update the panel, then restart Photoshop.";
-    case protocol.CloseCode.REPLACED:
-      return "Another Flow Production Tracking panel connected instead of this one.";
-    default:
-      return `Disconnected from Flow Production Tracking${reason ? `: ${sentence(reason)}` : "."} To reconnect, quit Photoshop and launch it again from Flow Production Tracking.`;
-  }
-}
-
-function onNotification(method, params) {
-  params = params || {};
-  switch (method) {
-    case "log_message":
-      addLogLine(params.level || "info", String(params.message));
-      break;
-    case "set_log_file_path":
-      logFileElement.textContent = params.path ? `Log file: ${params.path}` : "";
-      break;
-    case "suppress_document_events":
-      queueSuppression(modalQueue, documentWatcher, Boolean(params.suppressed)).catch(
-        (error) => log("error", `Couldn't change document event suppression: ${error.message}`)
-      );
-      break;
-    default:
-      // Context, commands and the rest are shown by later versions of the panel.
-      console.log(`[Flow Production Tracking] Not handled yet: ${method}`);
-  }
-}
-
-function onClose(code, reason) {
-  if (!connected) {
-    // A failed connection attempt: connect() reports it.
-    return;
-  }
-  connected = false;
-  ended = true;
-  stopDocumentWatcher();
-  setStatus("closed", closeMessage(code, reason));
-}
-
-function stopDocumentWatcher() {
-  documentWatcher.setSuppressed(false);
-  documentWatcher.stop().catch((error) => console.error("[Flow Production Tracking]", error));
-}
-
-function onBusy(busy) {
-  if (connected) {
-    setStatus("connected", busy ? "Connected. Flow Production Tracking is busy…" : "Connected");
-  }
-}
-
-async function connect() {
-  if (connecting || connected || ended) {
-    return;
-  }
-  connecting = true;
-  setStatus("connecting", "Connecting to Flow Production Tracking…");
-  try {
-    const environment = await getEnvironment([protocol.ENV_PORT, protocol.ENV_TOKEN]);
-    const port = environment[protocol.ENV_PORT];
-    const token = environment[protocol.ENV_TOKEN];
-    if (!port || !token) {
-      setStatus(
-        "not-launched",
-        "Photoshop wasn't started from Flow Production Tracking. To connect, quit Photoshop and launch it from Flow Production Tracking."
-      );
-      return;
-    }
-
-    connection = new EngineConnection({ log, onBusy, onClose, onNotification });
+const controller = new PanelController({
+  view,
+  logConsole,
+  async readEnvironment() {
+    const environment = await getEnvironment([
+      protocol.ENV_PORT,
+      protocol.ENV_TOKEN,
+      protocol.ENV_STATUS_FILE,
+    ]);
+    return {
+      port: environment[protocol.ENV_PORT],
+      token: environment[protocol.ENV_TOKEN],
+      statusFile: environment[protocol.ENV_STATUS_FILE],
+    };
+  },
+  createConnection(callbacks) {
+    connection = new EngineConnection(callbacks);
     registerHandlers(connection, createHandlers({ watcher: documentWatcher }), {
       queue: modalQueue,
     });
-    const reply = await connection.connect(port, token, {
-      host: hostInfo(),
-      plugin: { version: pluginVersion() },
-    });
-    connected = true;
-    setStatus("connected", "Connected");
-    // The engine reads the active document when the panel connects, so the
-    // watcher only reports changes from now on.
-    try {
-      await documentWatcher.start();
-    } catch (error) {
-      log(
-        "error",
-        `Couldn't watch for document changes, so the context won't follow the active document: ${error.message}`
-      );
-    }
-    const engine = reply.engine || {};
-    log(
-      "debug",
-      `Connected to ${engine.name} ${engine.version} with protocol version ${reply.protocol_version}.`
-    );
-  } catch (error) {
-    const rejectedWith = {
-      invalid_token: protocol.CloseCode.INVALID_TOKEN,
-      unsupported_protocol: protocol.CloseCode.UNSUPPORTED_PROTOCOL,
-    }[error.errorName];
-    // A rejected token or protocol won't change, so only other failures,
-    // like an engine that isn't listening yet, offer Connect.
-    setStatus(
-      "failed",
-      rejectedWith
-        ? closeMessage(rejectedWith)
-        : `Couldn't connect to Flow Production Tracking: ${sentence(error.message)} If this keeps happening, quit Photoshop and launch it again from Flow Production Tracking.`,
-      !rejectedWith
-    );
-    console.error("[Flow Production Tracking]", error);
-  } finally {
-    connecting = false;
+    return connection;
+  },
+  hello: { host: hostInfo(), plugin: { version: pluginVersion() } },
+  readStatus,
+  readTextFile,
+  documents: {
+    start: () => documentWatcher.start(),
+    stop() {
+      documentWatcher.setSuppressed(false);
+      documentWatcher.stop().catch((error) => console.error("[Flow Production Tracking]", error));
+    },
+    suppress: (suppressed) => queueSuppression(modalQueue, documentWatcher, suppressed),
+  },
+  devConsole: console,
+  timers: {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+    now: () => Date.now(),
+  },
+});
+
+// ---- the log console
+
+function showConsole(show) {
+  logConsole.visible = show;
+  view.showConsole(show);
+  copyFeedback.textContent = "";
+  if (show) {
+    logConsole.scrollToBottom();
   }
 }
 
-connectButton.addEventListener("click", () => connect());
+async function copyToClipboard(text) {
+  if (navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+  } else {
+    await navigator.clipboard.setContent({ "text/plain": text });
+  }
+}
+
+async function copyLog() {
+  try {
+    // UXP has no programmatic selection, so Copy copies the whole log.
+    await copyToClipboard(logConsole.text());
+    const count = logConsole.lines.length;
+    copyFeedback.textContent = `Copied ${count} ${count === 1 ? "line" : "lines"}.`;
+  } catch (error) {
+    copyFeedback.textContent = "Couldn't copy the log.";
+    log("error", `Couldn't copy the log to the clipboard: ${error.message || error}`);
+  }
+}
+
+// ---- links
+
+// shell.openExternal and openPath resolve with an error message, or an
+// empty string when they work. Users are asked once to allow each.
+async function openExternal(url) {
+  try {
+    const result = await uxp.shell.openExternal(url, "Opens a help page in your browser.");
+    if (result) {
+      log("warn", `Couldn't open ${url}: ${result}`);
+    }
+  } catch (error) {
+    log("warn", `Couldn't open ${url}: ${error.message || error}`);
+  }
+}
+
+// openPath fails when no app is registered to open the file: on Windows,
+// "Open with" can register an app for .log files only to edit them. The
+// user is then given the path instead.
+async function openFile(path) {
+  let failure;
+  try {
+    failure = await uxp.shell.openPath(path, "Opens the Flow Production Tracking log file.");
+  } catch (error) {
+    failure = error.message || String(error);
+  }
+  if (!failure) {
+    return;
+  }
+  log("warn", `Couldn't open ${path}: ${failure}`);
+  try {
+    await copyToClipboard(path);
+    view.showFileFeedback("Couldn't open the log file, so its path was copied to the clipboard.");
+  } catch (error) {
+    log("warn", `Couldn't copy the log file path to the clipboard: ${error.message || error}`);
+    view.showFileFeedback("Couldn't open the log file. Open it from the path above.");
+  }
+}
+
+view.onAction((action, element) => {
+  switch (action) {
+    case Action.OPEN_URL:
+      openExternal(element.getAttribute("data-url"));
+      break;
+    case Action.OPEN_FILE:
+      openFile(element.getAttribute("data-path"));
+      break;
+    case Action.SHOW_CONSOLE:
+      showConsole(true);
+      break;
+    case Action.CLOSE_CONSOLE:
+      showConsole(false);
+      break;
+    case Action.COPY_LOG:
+      copyLog();
+      break;
+    case Action.RETRY:
+      controller.retry();
+      break;
+    default:
+      console.warn(`[Flow Production Tracking] Unknown action: ${action}`);
+  }
+});
 
 uxp.entrypoints.setup({
   panels: {
     mainPanel: {
       show() {
-        connect();
+        controller.connect();
+      },
+      menuItems: [{ id: CONSOLE_MENU_ID, label: "Log console" }],
+      invokeMenu(id) {
+        if (id === CONSOLE_MENU_ID) {
+          showConsole(true);
+        }
       },
     },
   },
 });
 
-connect();
+controller.start();

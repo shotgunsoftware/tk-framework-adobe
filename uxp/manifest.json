@@ -30,6 +30,11 @@
     }
   ],
   "requiredPermissions": {
+    "clipboard": "readAndWrite",
+    "launchProcess": {
+      "schemes": ["https"],
+      "extensions": [".log"]
+    },
     "localFileSystem": "fullAccess",
     "network": {
       "domains": "all"

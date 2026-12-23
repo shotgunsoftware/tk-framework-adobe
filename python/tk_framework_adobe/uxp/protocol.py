@@ -30,6 +30,23 @@ JSONRPC_VERSION = "2.0"
 #: The plugin's first message must be a request for this method.
 HANDSHAKE_METHOD = "handshake"
 
+#: The plugin asks for the engine's state with this request, after each
+#: handshake. The engine pushes changes with the SET_STATE_METHOD
+#: notification.
+GET_STATE_METHOD = "get_state"
+SET_STATE_METHOD = "set_state"
+
+
+class EngineState(object):
+    """
+    The engine's states, as reported by ``get_state`` and ``set_state``.
+    """
+
+    #: The engine is starting: ``progress`` and ``message`` say how far.
+    STARTING = "starting"
+    #: The engine has started.
+    READY = "ready"
+
 
 class ErrorCode(object):
     """

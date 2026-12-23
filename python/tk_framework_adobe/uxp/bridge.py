@@ -235,6 +235,14 @@ class UXPBridge(object):
         self._log_guard = threading.local()
         self._suppress_depth = 0
         self._suppress_lock = threading.Lock()
+        # The engine's state, read by the server thread to answer get_state.
+        self._state_lock = threading.Lock()
+        self._state = {
+            "state": protocol.EngineState.STARTING,
+            "progress": None,
+            "message": None,
+            "log_file": None,
+        }
 
         self._emitter = UXPMessageEmitter()
         self._commands = _Commands()
@@ -252,6 +260,7 @@ class UXPBridge(object):
             ping_timeout=self.ping_timeout,
             logger=self._logger,
             network_debug=self._network_debug,
+            request_handler=self._on_request,
         )
         self._worker.moveToThread(self._thread)
 
@@ -454,6 +463,51 @@ class UXPBridge(object):
         )
 
     ##########################################################################################
+    # engine state
+
+    @property
+    def state(self):
+        """
+        The engine's state, as the plugin gets it from ``get_state``: a dict
+        with ``state`` (``starting`` or ``ready``), ``progress`` (0 to 1, or
+        None), ``message`` and ``log_file``.
+        """
+        with self._state_lock:
+            return dict(self._state)
+
+    def set_startup_progress(self, progress, message):
+        """
+        Reports how far the engine's start-up has got. The panel shows a
+        progress bar and the message until :meth:`set_ready` is called.
+
+        :param float progress: From 0 to 1.
+        :param str message: What the engine is doing, for example
+            ``"Loading apps…"``.
+        """
+        self.logger.debug("Start-up progress %.0f%%: %s" % (progress * 100, message))
+        self._update_state(
+            state=protocol.EngineState.STARTING,
+            progress=min(max(float(progress), 0.0), 1.0),
+            message=message,
+        )
+
+    def set_ready(self):
+        """
+        Reports that the engine has started. The panel then shows the context
+        the engine sends.
+        """
+        self.logger.debug("Telling the UXP plugin the engine is ready.")
+        self._update_state(
+            state=protocol.EngineState.READY, progress=None, message=None
+        )
+
+    def _update_state(self, **values):
+        # Notify under the lock, so the plugin gets the changes in order.
+        with self._state_lock:
+            self._state.update(values)
+            self.notify(protocol.SET_STATE_METHOD, dict(self._state))
+
+    ##########################################################################################
     # host and documents
 
     def get_host_info(self):
@@ -623,6 +677,8 @@ class UXPBridge(object):
 
     def send_log_file_path(self, log_file):
         self.logger.debug("Sending log file path to the UXP plugin: %s" % log_file)
+        with self._state_lock:
+            self._state["log_file"] = log_file
         self.notify("set_log_file_path", {"path": log_file})
 
     def send_unknown_context(self):
@@ -668,6 +724,13 @@ class UXPBridge(object):
             return
         pending.response = response
         pending.event.set()
+
+    def _on_request(self, method, params):
+        if method == protocol.GET_STATE_METHOD:
+            return self.state
+        raise protocol.ProtocolError(
+            protocol.ErrorCode.METHOD_NOT_FOUND, "Unknown method: %s" % method
+        )
 
     def _on_worker_opened(self, info):
         self._host_info = {

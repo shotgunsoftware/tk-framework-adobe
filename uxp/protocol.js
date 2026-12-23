@@ -20,9 +20,30 @@ const PROTOCOL_VERSIONS = [1];
 
 const HANDSHAKE_METHOD = "handshake";
 
+// The plugin asks for the engine's state after each handshake; the engine
+// pushes changes with a set_state notification.
+const GET_STATE_METHOD = "get_state";
+const SET_STATE_METHOD = "set_state";
+
 // Environment variables set by the launcher, read with ExtendScript $.getenv.
 const ENV_PORT = "SHOTGUN_ADOBE_UXP_PORT";
 const ENV_TOKEN = "SHOTGUN_ADOBE_UXP_TOKEN";
+const ENV_STATUS_FILE = "SHOTGUN_ADOBE_UXP_STATUS_FILE";
+
+// The engine's states, from get_state and set_state.
+const EngineState = Object.freeze({
+  STARTING: "starting",
+  READY: "ready",
+});
+
+// The engine process's states, from the status file, read while the plugin
+// can't reach the engine.
+const StatusState = Object.freeze({
+  STARTING: "starting",
+  ERROR: "error",
+  PYSIDE_UNAVAILABLE: "pyside_unavailable",
+  STOPPED: "stopped",
+});
 
 const ErrorCode = Object.freeze({
   PARSE_ERROR: -32700,
@@ -54,6 +75,7 @@ const ERROR_NAMES = Object.freeze({
 
 // WebSocket close codes the engine uses.
 const CloseCode = Object.freeze({
+  GOING_AWAY: 1001,
   INVALID_TOKEN: 4001,
   UNSUPPORTED_PROTOCOL: 4002,
   HANDSHAKE_REQUIRED: 4003,
@@ -91,11 +113,16 @@ function makeError(id, code, message) {
 module.exports = {
   CloseCode,
   ENV_PORT,
+  ENV_STATUS_FILE,
   ENV_TOKEN,
   ERROR_NAMES,
+  EngineState,
   ErrorCode,
+  GET_STATE_METHOD,
   HANDSHAKE_METHOD,
   PROTOCOL_VERSIONS,
+  SET_STATE_METHOD,
+  StatusState,
   makeError,
   makeNotification,
   makeRequest,
