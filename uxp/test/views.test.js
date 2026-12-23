@@ -13,15 +13,12 @@
 const assert = require("node:assert/strict");
 const { describe, test } = require("node:test");
 
-const fakes = require("./fakes.js");
 const { panelDocument } = require("./dom.js");
-const { lastLines, parseStatus, readStatus, readTextFile } = require("../status.js");
 const {
   Action,
   PanelView,
   SUPPORT_URL,
   View,
-  htmlToText,
   progressPercent,
 } = require("../views.js");
 
@@ -41,54 +38,6 @@ function newView() {
   const doc = panelDocument();
   return { doc, view: new PanelView(doc), el: (id) => doc.getElementById(id) };
 }
-
-describe("status file", () => {
-  const status = { port: 4000, state: "error", message: "Failed", stack: "Traceback" };
-
-  test("parseStatus accepts a status for this port", () => {
-    assert.deepEqual(parseStatus(JSON.stringify(status), "4000"), status);
-  });
-
-  test("parseStatus ignores other ports, bad JSON and unknown states", () => {
-    assert.equal(parseStatus(JSON.stringify(status), "4001"), null);
-    assert.equal(parseStatus("{not json", "4000"), null);
-    assert.equal(parseStatus("[]", "4000"), null);
-    assert.equal(parseStatus(JSON.stringify({ port: 4000, state: "dancing" }), "4000"), null);
-  });
-
-  test("readStatus never rejects", async () => {
-    const missing = async () => {
-      throw new Error("Could not find an entry");
-    };
-    assert.equal(await readStatus("/logs/status.json", 4000, missing), null);
-    assert.equal(await readStatus(null, 4000), null);
-    const reader = async (path) => {
-      assert.equal(path, "/logs/status.json");
-      return JSON.stringify(status);
-    };
-    assert.deepEqual(await readStatus("/logs/status.json", 4000, reader), status);
-  });
-
-  test("readTextFile reads a file: URL", async () => {
-    fakes.reset();
-    fakes.files["C:\\logs\\process.log"] = "[INFO]: hello";
-    assert.equal(await readTextFile("C:\\logs\\process.log"), "[INFO]: hello");
-    assert.deepEqual(fakes.urlsRead, ["file:C:\\logs\\process.log"]);
-  });
-
-  test("lastLines", () => {
-    assert.equal(lastLines("a\nb\nc", 2), "b\nc");
-    assert.equal(lastLines("a\r\nb", 5), "a\nb");
-    assert.equal(lastLines("", 2), "");
-  });
-});
-
-test("htmlToText keeps the context's text, a line per row", () => {
-  assert.equal(htmlToText(SHOT_HTML), "Shot: sh010\nSequence: Tom & Jerry's <seq>");
-  assert.equal(htmlToText("Site:<br>demo"), "Site:\ndemo");
-  assert.equal(htmlToText("unclosed <b"), "unclosed");
-  assert.equal(htmlToText(null), "");
-});
 
 test("progressPercent", () => {
   assert.equal(progressPercent(0.25), 25);

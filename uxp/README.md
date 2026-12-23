@@ -18,6 +18,7 @@ Plain JavaScript (CommonJS modules), no bundler:
 | `main.js` | Wires the panel together: Photoshop, the connection, the views, the log console, links and the flyout menu. |
 | `controller.js` | The panel's logic: connects, follows the engine's state, and reads the status file while it can't connect. |
 | `views.js` | The panel's states: loading, start-up progress, context, errors and messages. |
+| `html.js` | Converts the engine's HTML to text for the panel. |
 | `logconsole.js` | The log console, and the parser for the engine process's output. |
 | `status.js` | Reads the engine process's status file. |
 | `connection.js` | WebSocket and JSON-RPC client. |
