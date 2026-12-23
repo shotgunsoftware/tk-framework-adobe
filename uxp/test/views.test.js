@@ -176,10 +176,17 @@ describe("PanelView", () => {
     await settle();
     assert.deepEqual(read, ["C:\\Users\\Jo Artist\\sh010.jpg"]);
     assert.equal(image.getAttribute("src"), "data:image/jpeg;base64,AAAA");
-    // Only once, if the data URL doesn't load either.
+    // A corrupt file fails as a data URL too: the default, without reading
+    // the file again.
     image.dispatch("error");
     await settle();
     assert.equal(read.length, 1);
+    assert.equal(image.getAttribute("src"), "images/default_Site_thumb_dark.png");
+    // And no loop if the default fails.
+    image.dispatch("error");
+    await settle();
+    assert.equal(read.length, 1);
+    assert.equal(image.getAttribute("src"), "images/default_Site_thumb_dark.png");
   });
 
   test("a file: thumbnail that can't be read shows the default", async () => {

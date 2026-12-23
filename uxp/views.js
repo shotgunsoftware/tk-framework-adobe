@@ -346,13 +346,16 @@ class PanelView {
     if (source.startsWith("file:")) {
       // B3 (SG-45760) showed file: URLs load, but didn't try paths with
       // spaces or other special characters. If one doesn't load, read the
-      // file into a data URL instead, or show the default thumbnail.
-      // Only once: the data URL or the default could fail too.
+      // file into a data URL instead, or show the default thumbnail. A
+      // corrupt file fails as a data URL too: then show the default, and
+      // stop there if even the default fails.
       let failed = false;
       image.addEventListener("error", () => {
         if (!failed) {
           failed = true;
           this._onThumbnailError(image, thumbnail.path);
+        } else if (image.getAttribute("src") !== DEFAULT_THUMBNAIL) {
+          image.setAttribute("src", DEFAULT_THUMBNAIL);
         }
       });
     }
