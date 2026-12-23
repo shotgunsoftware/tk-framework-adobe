@@ -60,6 +60,9 @@ class FakeConnection {
 
   async request(method) {
     this.requests.push(method);
+    if (this.harness.whileRequesting) {
+      this.harness.whileRequesting(this);
+    }
     if (this.harness.getStateError) {
       const error = new Error(`Unknown method: ${method}`);
       error.errorName = this.harness.getStateError;
@@ -372,6 +375,28 @@ describe("connected", () => {
     assert.equal(warnings.length, 1);
     assert.match(warnings[0].message, /inline handler, which doesn't run in the UXP panel: custom\(\)/);
     assert.match(warnings[0].message, /get_panel_link/);
+  });
+
+  test("a thumbnail sent before the engine is ready is kept for the context", async () => {
+    const harness = setUp();
+    harness.engineState = { state: "ready", log_file: TOOLKIT_LOG };
+    const url = "https://example.shotgrid.autodesk.com/detail/Shot/7";
+    harness.whileRequesting = (connection) =>
+      connection.push("set_context_thumbnail", {
+        thumb_path: "../images/default_Shot_thumb_dark.png",
+        url,
+      });
+    await startConnected(harness);
+    assert.equal(harness.view.view, View.CONTEXT_LOADING);
+    harness.connection().push("set_context_display", { html: "Shot: sh010" });
+    const [image] = harness.el("header").byClass("context-thumbnail-image");
+    assert.equal(image.getAttribute("src"), "images/default_Shot_thumb_dark.png");
+    assert.equal(image.parentNode.getAttribute("data-url"), url);
+
+    // A context change clears it.
+    harness.connection().push("context_about_to_change");
+    const [loading] = harness.el("header").byClass("context-thumbnail-image");
+    assert.equal(loading.getAttribute("src"), "images/default_Site_thumb_dark.png");
   });
 
   test("an engine that has started shows the context loading", async () => {

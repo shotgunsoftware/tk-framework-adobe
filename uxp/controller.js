@@ -249,7 +249,9 @@ class PanelController {
     if (state.state === protocol.EngineState.STARTING) {
       this._view.showProgress(state.progress, state.message);
     } else if (state.state === protocol.EngineState.READY) {
-      this._view.showContextLoading();
+      // The engine can send the context's thumbnail before it says it's
+      // ready, so keep it.
+      this._view.showContextLoading({ keepThumbnail: true });
     }
   }
 

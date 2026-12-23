@@ -104,6 +104,8 @@ class PanelView {
 
   showLoading(message = "Loading Flow Production Tracking…") {
     this._reset(View.LOADING);
+    // A new connection: the engine sends the context's thumbnail again.
+    this._thumbnail = null;
     this._contents.appendChild(this._logo("images/sg_logo_with_text.png", "logo-large"));
     this._setInfo(message);
   }
@@ -125,9 +127,13 @@ class PanelView {
     this._setInfo(message || "Starting Flow Production Tracking…");
   }
 
-  showContextLoading() {
+  // keepThumbnail: keep a thumbnail that arrived first, as it can while the
+  // panel starts up. A context change clears it.
+  showContextLoading({ keepThumbnail = false } = {}) {
     this._reset(View.CONTEXT_LOADING);
-    this._thumbnail = null;
+    if (!keepThumbnail) {
+      this._thumbnail = null;
+    }
     this._buildHeader();
     this._fields.textContent = "Loading context…";
     this._placeholder = this._text("p", "Loading commands…", "placeholder");
