@@ -60,6 +60,9 @@ class FakeConnection {
 
   async request(method) {
     this.requests.push(method);
+    if (this.harness.whileRequesting) {
+      this.harness.whileRequesting(this);
+    }
     if (this.harness.getStateError) {
       const error = new Error(`Unknown method: ${method}`);
       error.errorName = this.harness.getStateError;
@@ -286,6 +289,33 @@ describe("before the engine listens", () => {
     assert.equal(harness.el("info").textContent, "Loading apps…");
   });
 
+  test("output the engine writes after the timeout shows when it fails", async () => {
+    const harness = setUp();
+    // The first read fails: a later one still shows the output.
+    harness.writeStatus({ state: "starting", progress: 0.25, message: "Starting the engine…" });
+    await harness.controller.start();
+    harness.time = STARTUP_TIMEOUT_MS;
+    await harness.runTimers();
+    assert.equal(harness.view.view, View.ERROR);
+    assert.match(harness.consoleText(), /js \[WARN\] Couldn't read the engine's output/);
+
+    harness.files[PROCESS_LOG] = "[INFO]: Starting\n";
+    await harness.controller.retry();
+    await settle();
+    harness.time += STARTUP_TIMEOUT_MS;
+    await harness.runTimers();
+    assert.equal(harness.view.view, View.ERROR);
+
+    // The engine carries on, then fails.
+    harness.files[PROCESS_LOG] += "[ERROR]: Engine failed\n";
+    harness.writeStatus({ state: "error", message: "Couldn't start", log_file: TOOLKIT_LOG });
+    await harness.runTimers();
+    await settle();
+    const text = harness.consoleText();
+    assert.equal(text.match(/py \[INFO\] Starting/g).length, 1);
+    assert.match(text, /js \[INFO\] More of the engine's output, from \/logs\/tk-photoshopcc-uxp-process\.log:\npy \[ERROR\] Engine failed/);
+  });
+
   test("an engine that was only slow connects after the timeout", async () => {
     const harness = setUp();
     await harness.controller.start();
@@ -346,6 +376,54 @@ describe("connected", () => {
     assert.equal(harness.view.view, View.CONTEXT);
     connection.push("set_unknown_context");
     assert.equal(harness.view.view, View.UNKNOWN_CONTEXT);
+  });
+
+  test("shows the context's thumbnail, and warns once about inline handlers", async () => {
+    const harness = setUp();
+    harness.engineState = { state: "ready", log_file: TOOLKIT_LOG };
+    await startConnected(harness);
+    const connection = harness.connection();
+    connection.push("set_context_thumbnail", {
+      thumb_path: "../images/default_Asset_thumb_dark.png",
+      url: "https://example.shotgrid.autodesk.com/detail/Asset/3",
+    });
+    const html = "<span onclick='custom()'>Bunny</span>";
+    connection.push("set_context_display", { html });
+    const [image] = harness.el("header").byClass("context-thumbnail-image");
+    assert.equal(image.getAttribute("src"), "images/default_Asset_thumb_dark.png");
+    assert.equal(
+      image.parentNode.getAttribute("data-url"),
+      "https://example.shotgrid.autodesk.com/detail/Asset/3"
+    );
+
+    connection.push("context_about_to_change");
+    connection.push("set_context_display", { html });
+    const warnings = harness.logConsole.lines.filter((line) => line.level === "warn");
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0].message, /inline handler, which doesn't run in the UXP panel: custom\(\)/);
+    assert.match(warnings[0].message, /get_panel_link/);
+  });
+
+  test("a thumbnail sent before the engine is ready is kept for the context", async () => {
+    const harness = setUp();
+    harness.engineState = { state: "ready", log_file: TOOLKIT_LOG };
+    const url = "https://example.shotgrid.autodesk.com/detail/Shot/7";
+    harness.whileRequesting = (connection) =>
+      connection.push("set_context_thumbnail", {
+        thumb_path: "../images/default_Shot_thumb_dark.png",
+        url,
+      });
+    await startConnected(harness);
+    assert.equal(harness.view.view, View.CONTEXT_LOADING);
+    harness.connection().push("set_context_display", { html: "Shot: sh010" });
+    const [image] = harness.el("header").byClass("context-thumbnail-image");
+    assert.equal(image.getAttribute("src"), "images/default_Shot_thumb_dark.png");
+    assert.equal(image.parentNode.getAttribute("data-url"), url);
+
+    // A context change clears it.
+    harness.connection().push("context_about_to_change");
+    const [loading] = harness.el("header").byClass("context-thumbnail-image");
+    assert.equal(loading.getAttribute("src"), "images/default_Site_thumb_dark.png");
   });
 
   test("an engine that has started shows the context loading", async () => {

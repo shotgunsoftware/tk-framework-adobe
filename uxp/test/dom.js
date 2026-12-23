@@ -61,6 +61,7 @@ class FakeNode {
 class FakeText extends FakeNode {
   constructor(doc, text) {
     super(doc);
+    this.nodeType = 3;
     this.data = text;
   }
 
@@ -72,6 +73,7 @@ class FakeText extends FakeNode {
 class FakeElement extends FakeNode {
   constructor(doc, tagName) {
     super(doc);
+    this.nodeType = 1;
     this.tagName = tagName.toUpperCase();
     this.attributes = {};
     this.style = {};
@@ -97,6 +99,23 @@ class FakeElement extends FakeNode {
 
   setAttribute(name, value) {
     this.attributes[name] = String(value);
+  }
+
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
+  // Replaces the children with the parsed HTML. See parseHtml.
+  set innerHTML(html) {
+    this.textContent = "";
+    parseHtml(this, html);
+  }
+
+  // Sends an event, such as "error", to this element's listeners.
+  dispatch(type, event = {}) {
+    for (const listener of this.listeners[type] || []) {
+      listener(event);
+    }
   }
 
   addEventListener(type, listener) {
@@ -141,6 +160,60 @@ class FakeElement extends FakeNode {
     }
     return event;
   }
+}
+
+const VOID_TAGS = new Set(["br", "hr", "img", "input", "link", "meta"]);
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+const TAG = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>/g;
+const ATTRIBUTE = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+
+function decode(text) {
+  return text.replace(/&(#39|[a-z]+);/gi, (match, name) => ENTITIES[name.toLowerCase()] ?? match);
+}
+
+// Enough of an HTML parser for the context display's HTML: elements,
+// quoted attributes, void elements, comments and a few entities. Unclosed
+// tags close with their parent.
+function parseHtml(root, html) {
+  const doc = root.ownerDocument;
+  const open = [root];
+  const parent = () => open[open.length - 1];
+  const addText = (text) => {
+    if (text) {
+      parent().appendChild(doc.createTextNode(decode(text)));
+    }
+  };
+  let index = 0;
+  for (const match of String(html).matchAll(TAG)) {
+    addText(html.slice(index, match.index));
+    index = match.index + match[0].length;
+    const [, closing, tagName, attributes, selfClosing] = match;
+    if (!tagName) {
+      continue; // A comment.
+    }
+    const tag = tagName.toLowerCase();
+    if (closing) {
+      const at = open.map((node) => node.tagName).lastIndexOf(tag.toUpperCase());
+      if (at > 0) {
+        open.length = at;
+      }
+      continue;
+    }
+    const element = doc.createElement(tag);
+    for (const attribute of attributes.matchAll(ATTRIBUTE)) {
+      const name = attribute[1].toLowerCase();
+      const value = decode(attribute[2] ?? attribute[3] ?? attribute[4] ?? "");
+      element.setAttribute(name, value);
+      if (name === "class") {
+        element.className = value;
+      }
+    }
+    parent().appendChild(element);
+    if (!selfClosing && !VOID_TAGS.has(tag)) {
+      open.push(element);
+    }
+  }
+  addText(html.slice(index));
 }
 
 class FakeDocument {

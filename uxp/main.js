@@ -30,11 +30,12 @@ const {
 const { LogConsole } = require("./logconsole.js");
 const { DocumentWatcher, hostInfo } = require("./photoshop.js");
 const { readStatus, readTextFile } = require("./status.js");
+const { readImageDataUrl } = require("./thumbnail.js");
 const { Action, PanelView } = require("./views.js");
 
 const CONSOLE_MENU_ID = "console";
 
-const view = new PanelView(document);
+const view = new PanelView(document, { readImage: readImageDataUrl });
 const logConsole = new LogConsole({
   element: document.getElementById("console-log"),
   doc: document,
